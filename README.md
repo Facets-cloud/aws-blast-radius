@@ -77,7 +77,7 @@ aws iam put-role-policy --role-name blast-radius-check --policy-name blast-radiu
 
 ## Limits
 
-- The read-only policy and the Terraform state bucket check have been tested on made-up data only, not yet on a real account.
+- The read-only policy and the Terraform state bucket check have been tested on made-up data and on a real account.
 - It does not work out full effective access. It reads role policies and flags patterns. It does not apply Deny rules, conditions, permissions boundaries or service control policies.
 - CloudTrail Event history covers 90 days and does not include data events such as S3 file reads.
 - It does not check who can reach a server through firewall rules, or look inside Kubernetes.
