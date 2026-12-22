@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Stand-in for the AWS CLI. Answers from a made-up account file. Never talks to AWS.
+
+FAKE_AWS_FIXTURE: JSON file. Keys are "service operation [region] [value]".
+FAKE_AWS_LOG: optional file that gets one line per call.
+"""
+import json
+import os
+import sys
+
+service, op = sys.argv[1], sys.argv[2]
+opts = dict(a.split("=", 1) if "=" in a else (a, "") for a in sys.argv[3:])
+if os.environ.get("FAKE_AWS_LOG"):
+    with open(os.environ["FAKE_AWS_LOG"], "a") as log:
+        log.write(json.dumps(sys.argv[1:]) + "\n")
+with open(os.environ["FAKE_AWS_FIXTURE"]) as f:
+    data = json.load(f)
+
+region = opts.get("--region", "")
+value = ""
+for name in ("--lookup-attributes", "--user-name", "--association-id", "--nodegroup-name",
+             "--cluster-name", "--name", "--target-group-arn", "--policy-arn"):
+    if name in opts:
+        value = opts[name].rsplit("AttributeValue=", 1)[-1]
+        break
+
+base = f"{service} {op}"
+token = opts.get("--starting-token", "")
+kind = ""
+if "--cli-input-json" in opts:
+    asked = json.loads(opts["--cli-input-json"])
+    kind, token = asked["Filter"][0], asked.get("Marker", "")
+    value = kind
+for key in (f"{base} {region} {value}", f"{base} {value}", f"{base} {region}", base):
+    if key in data:
+        answer = data[key]
+        break
+else:
+    answer = {}
+# {"__pages__": [...]} is an answer that comes in several pages.
+if "__pages__" in answer:
+    number = int(token or 0)
+    pages = answer["__pages__"]
+    answer = dict(pages[number])
+    if number + 1 < len(pages) and "__error__" not in answer:
+        answer.update({"IsTruncated": True, "Marker": str(number + 1)} if kind else {"NextToken": str(number + 1)})
+elif kind and "__error__" not in answer and base not in (f"{base} {kind}",):
+    # One whole made-up IAM answer: hand out only the part that was asked for.
+    part = {"User": "UserDetailList", "Group": "GroupDetailList", "Role": "RoleDetailList"}.get(kind, "Policies")
+    local = kind == "LocalManagedPolicy"
+    answer = {part: [x for x in answer.get(part, [])
+                     if part != "Policies" or (":aws:policy/" not in x["Arn"]) == local]}
+if "__error__" in answer:
+    sys.stderr.write(f"An error occurred ({answer['__error__']}) when calling the operation: "
+                     f"{answer.get('message', 'no detail')}\n")
+    sys.exit(254)
+print(json.dumps(answer))

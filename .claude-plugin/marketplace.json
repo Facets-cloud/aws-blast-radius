@@ -1,0 +1,8 @@
+{
+  "name": "aws-blast-radius",
+  "owner": {"name": "Facets.cloud", "url": "https://github.com/Facets-cloud"},
+  "metadata": {"description": "Read-only check of one AWS account for blast radius risks."},
+  "plugins": [
+    {"name": "aws-blast-radius", "source": "./", "description": "Read-only check of one AWS account for blast radius risks.", "category": "security"}
+  ]
+}

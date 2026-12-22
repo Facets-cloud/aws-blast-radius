@@ -1,0 +1,12 @@
+{
+  "name": "aws-blast-radius",
+  "interface": {"displayName": "AWS blast radius"},
+  "plugins": [
+    {
+      "name": "aws-blast-radius",
+      "source": {"source": "local", "path": "./"},
+      "policy": {"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
+      "category": "Productivity"
+    }
+  ]
+}

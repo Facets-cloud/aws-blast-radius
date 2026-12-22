@@ -1,0 +1,307 @@
+{
+  "account": "111122223333",
+  "identity": "arn:aws:sts::111122223333:assumed-role/deploy-admin/sam",
+  "time": "2026-12-22 11:44 UTC",
+  "regions": [
+    "eu-west-1",
+    "us-east-1"
+  ],
+  "guardduty": {
+    "eu-west-1": {
+      "status": "off",
+      "findings": []
+    },
+    "us-east-1": {
+      "status": "on",
+      "findings": [
+        {
+          "user": "",
+          "type": "Policy:IAMUser/RootCredentialUsage",
+          "severity": 2,
+          "resource": "root",
+          "updated": "2026-12-01T00:00:00Z"
+        }
+      ]
+    }
+  },
+  "trails": [
+    {
+      "name": "org-trail",
+      "logging": true
+    }
+  ],
+  "events": [
+    {
+      "time": "2026-11-30T09:12:00Z",
+      "event": "CreateRole",
+      "region": "us-east-1",
+      "who": "arn:aws:sts::111122223333:assumed-role/deploy-admin/sam",
+      "from": "198.51.100.7",
+      "error": "",
+      "target": [
+        "billing-worker"
+      ],
+      "key": ""
+    },
+    {
+      "time": "2026-11-02T08:00:00Z",
+      "event": "CreateLoginProfile",
+      "region": "us-east-1",
+      "who": "arn:aws:iam::111122223333:user/ci-uploader",
+      "from": "198.51.100.7",
+      "error": "",
+      "target": [
+        "ci-uploader"
+      ],
+      "key": ""
+    }
+  ],
+  "old_keys": [
+    {
+      "user": "ci-uploader",
+      "key_ends": "E001",
+      "age_days": 1025,
+      "console_password": false
+    }
+  ],
+  "roles_read": "all",
+  "users_read": true,
+  "roles": [
+    {
+      "role": "deploy-admin",
+      "risks": {
+        "admin": "can give itself full control of the account (`*` on every resource)"
+      },
+      "notes": [],
+      "apps": [],
+      "internet_facing": false,
+      "public_instances": [],
+      "node_role": false,
+      "used_by_app": false
+    },
+    {
+      "role": "image-resizer",
+      "risks": {
+        "wildcard": "has whole-service permissions: `s3:*`",
+        "files": "can read files in any S3 bucket",
+        "passrole": "can hand roles to AWS services (`iam:PassRole`)",
+        "secrets": "can read secrets",
+        "any_resource": "can change or use any resource of some kinds (`*` as the resource)",
+        "shared": "is shared by 3 apps"
+      },
+      "notes": [],
+      "apps": [
+        "image-resizer",
+        "report-job",
+        "shop/shop/cart"
+      ],
+      "internet_facing": true,
+      "public_instances": [
+        "image-resizer"
+      ],
+      "node_role": false,
+      "used_by_app": true
+    },
+    {
+      "role": "eks-node",
+      "risks": {
+        "secrets": "can read secrets"
+      },
+      "notes": [],
+      "apps": [],
+      "internet_facing": false,
+      "public_instances": [],
+      "node_role": true,
+      "used_by_app": true
+    },
+    {
+      "role": "billing-worker",
+      "risks": {
+        "wildcard": "has whole-service permissions: `dynamodb:*`"
+      },
+      "notes": [
+        "its trust rules have conditions that were not evaluated"
+      ],
+      "apps": [
+        "billing/worker"
+      ],
+      "internet_facing": false,
+      "public_instances": [],
+      "node_role": false,
+      "used_by_app": true
+    },
+    {
+      "role": "vendor-reporting",
+      "risks": {
+        "backups": "can copy, share or restore backups",
+        "any_resource": "can change or use any resource of some kinds (`*` as the resource)",
+        "outside": "can be used by account 999988887777"
+      },
+      "notes": [],
+      "apps": [],
+      "internet_facing": false,
+      "public_instances": [],
+      "node_role": false,
+      "used_by_app": false
+    }
+  ],
+  "instances": [
+    {
+      "id": "i-0bbb",
+      "region": "us-east-1",
+      "name": "image-resizer",
+      "cluster": "",
+      "group": "image-resizer",
+      "profile": "image-resizer",
+      "public": true,
+      "metadata_on": true,
+      "tokens": "optional",
+      "hops": 2,
+      "role": "image-resizer"
+    },
+    {
+      "id": "i-0ccc",
+      "region": "us-east-1",
+      "name": "shop-node-1",
+      "cluster": "shop",
+      "group": "shop-node-1",
+      "profile": "eks-node",
+      "public": false,
+      "metadata_on": true,
+      "tokens": "required",
+      "hops": 2,
+      "role": "eks-node"
+    },
+    {
+      "id": "i-0ddd",
+      "region": "us-east-1",
+      "name": "report-job",
+      "cluster": "",
+      "group": "report-job",
+      "profile": "image-resizer",
+      "public": false,
+      "metadata_on": true,
+      "tokens": "required",
+      "hops": 1,
+      "role": "image-resizer"
+    }
+  ],
+  "pod_roles": [
+    {
+      "role": "image-resizer",
+      "how": "EKS Pod Identity",
+      "app": "shop/shop/cart"
+    },
+    {
+      "role": "eks-node",
+      "how": "EKS node role",
+      "app": "shop/general"
+    }
+  ],
+  "state_bucket": {
+    "status": "checked",
+    "bucket": "acme-terraform-state",
+    "roles": [
+      {
+        "role": "deploy-admin",
+        "app": false,
+        "conditional": false
+      },
+      {
+        "role": "image-resizer",
+        "app": true,
+        "conditional": false
+      }
+    ],
+    "users": [
+      "ci-uploader"
+    ],
+    "bucket_policy": [
+      {
+        "principal": "arn:aws:iam::999988887777:role/backup",
+        "conditional": false
+      }
+    ]
+  },
+  "signs": [],
+  "activity": [],
+  "top": [
+    {
+      "title": "Take full control away from: `deploy-admin`",
+      "why": "these roles can give themselves any permission in the account",
+      "step": "Step 2, then Step 4"
+    },
+    {
+      "title": "Cut the access of internet-facing roles: `image-resizer`",
+      "why": "an attacker who gets into the app gets all of this access",
+      "step": "Step 2, then Step 4"
+    },
+    {
+      "title": "Turn on GuardDuty in 1 region(s): `eu-west-1`",
+      "why": "nothing is watching for stolen credentials there",
+      "step": "Step 1"
+    },
+    {
+      "title": "Stop app roles reading Terraform state: `image-resizer`",
+      "why": "state can hold passwords and keys in plain text",
+      "step": "Step 3"
+    },
+    {
+      "title": "Tighten the metadata service on 2 server(s): `image-resizer`, `shop-node-1`",
+      "why": "version 1 or a hop limit above 1 makes the server role easier to steal. Test first, this can break apps",
+      "step": "Step 2 (On EKS, block the node's role)"
+    }
+  ],
+  "not_checked": [
+    {
+      "what": "whole region",
+      "region": "ap-east-1",
+      "why": "region is not enabled for this account"
+    },
+    {
+      "what": "cloudtrail lookup-events InvokeModel",
+      "region": "eu-west-1",
+      "why": "missing permission (AccessDeniedException)"
+    },
+    {
+      "what": "limit",
+      "region": "all",
+      "why": "Full effective access. Deny rules, conditions, permissions boundaries, service control policies, session policies and most resource policies were not evaluated."
+    },
+    {
+      "what": "limit",
+      "region": "all",
+      "why": "Which services each role has really used. Step 2 of the guide shows how to check."
+    },
+    {
+      "what": "limit",
+      "region": "all",
+      "why": "Anything older than 90 days in CloudTrail Event history. This script also does not know how old the account is, so a short history may look quiet."
+    },
+    {
+      "what": "limit",
+      "region": "all",
+      "why": "Data events such as S3 file reads, and searches for GetSecretValue, AssumeRole and RunInstances."
+    },
+    {
+      "what": "limit",
+      "region": "all",
+      "why": "GuardDuty findings that were archived or that happened while GuardDuty was off."
+    },
+    {
+      "what": "limit",
+      "region": "all",
+      "why": "Roles of Lambda functions, ECS tasks and other services were not tied to internet exposure. EC2 counts as internet-facing if it has a public IP or sits behind an internet-facing load balancer. Firewall rules were not checked."
+    },
+    {
+      "what": "limit",
+      "region": "all",
+      "why": "Inside Kubernetes. Pod roles come from EKS Pod Identity and IRSA trust rules only."
+    },
+    {
+      "what": "limit",
+      "region": "all",
+      "why": "EC2 user data, Lambda environment variables, secrets and file contents. These are never read on purpose."
+    }
+  ]
+}

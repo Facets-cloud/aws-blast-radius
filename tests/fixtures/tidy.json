@@ -1,0 +1,197 @@
+{
+ "sts get-caller-identity": {
+  "Account": "111122223333",
+  "Arn": "arn:aws:sts::111122223333:assumed-role/security-audit/priya",
+  "UserId": "MADEUP"
+ },
+ "ec2 describe-regions": {
+  "Regions": [
+   {
+    "RegionName": "us-east-1",
+    "OptInStatus": "opt-in-not-required"
+   },
+   {
+    "RegionName": "eu-west-1",
+    "OptInStatus": "opt-in-not-required"
+   },
+   {
+    "RegionName": "ap-east-1",
+    "OptInStatus": "not-opted-in"
+   }
+  ]
+ },
+ "iam get-account-authorization-details": {
+  "RoleDetailList": [
+   {
+    "RoleName": "security-audit",
+    "Arn": "arn:aws:iam::111122223333:role/security-audit",
+    "Path": "/",
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "lambda.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole"
+      }
+     ]
+    },
+    "RolePolicyList": [
+     {
+      "PolicyName": "inline",
+      "PolicyDocument": {
+       "Version": "2012-10-17",
+       "Statement": [
+        {
+         "Effect": "Allow",
+         "Action": [
+          "iam:Get*",
+          "iam:List*",
+          "ec2:Describe*"
+         ],
+         "Resource": "*"
+        }
+       ]
+      }
+     }
+    ],
+    "AttachedManagedPolicies": [],
+    "InstanceProfileList": []
+   },
+   {
+    "RoleName": "orders-api",
+    "Arn": "arn:aws:iam::111122223333:role/orders-api",
+    "Path": "/",
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "ec2.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole"
+      }
+     ]
+    },
+    "RolePolicyList": [
+     {
+      "PolicyName": "inline",
+      "PolicyDocument": {
+       "Version": "2012-10-17",
+       "Statement": [
+        {
+         "Effect": "Allow",
+         "Action": "sqs:SendMessage",
+         "Resource": "arn:aws:sqs:us-east-1:111122223333:orders"
+        }
+       ]
+      }
+     }
+    ],
+    "AttachedManagedPolicies": [],
+    "InstanceProfileList": [
+     {
+      "InstanceProfileName": "orders-api"
+     }
+    ]
+   },
+   {
+    "RoleName": "terraform-pipeline",
+    "Arn": "arn:aws:iam::111122223333:role/terraform-pipeline",
+    "Path": "/",
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "codebuild.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole"
+      }
+     ]
+    },
+    "RolePolicyList": [
+     {
+      "PolicyName": "inline",
+      "PolicyDocument": {
+       "Version": "2012-10-17",
+       "Statement": [
+        {
+         "Effect": "Allow",
+         "Action": [
+          "s3:GetObject",
+          "s3:PutObject"
+         ],
+         "Resource": "arn:aws:s3:::acme-terraform-state/*"
+        }
+       ]
+      }
+     }
+    ],
+    "AttachedManagedPolicies": [],
+    "InstanceProfileList": []
+   }
+  ],
+  "UserDetailList": [],
+  "GroupDetailList": [],
+  "Policies": []
+ },
+ "ec2 describe-instances us-east-1": {
+  "Reservations": [
+   {
+    "Instances": [
+     {
+      "InstanceId": "i-0aaa",
+      "State": {
+       "Name": "running"
+      },
+      "IamInstanceProfile": {
+       "Arn": "arn:aws:iam::111122223333:instance-profile/orders-api"
+      },
+      "MetadataOptions": {
+       "HttpEndpoint": "enabled",
+       "HttpTokens": "required",
+       "HttpPutResponseHopLimit": 1
+      },
+      "Tags": [
+       {
+        "Key": "Name",
+        "Value": "orders-api"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "s3api get-bucket-policy": {
+  "__error__": "NoSuchBucketPolicy"
+ },
+ "cloudtrail describe-trails": {
+  "trailList": [
+   {
+    "Name": "org-trail",
+    "HomeRegion": "us-east-1",
+    "TrailARN": "arn:aws:cloudtrail:us-east-1:111122223333:trail/org-trail"
+   }
+  ]
+ },
+ "cloudtrail get-trail-status": {
+  "IsLogging": true
+ },
+ "guardduty list-detectors": {
+  "DetectorIds": [
+   "d1"
+  ]
+ },
+ "guardduty get-detector": {
+  "Status": "ENABLED"
+ },
+ "guardduty list-findings": {
+  "FindingIds": []
+ }
+}

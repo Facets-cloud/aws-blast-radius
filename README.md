@@ -1,0 +1,101 @@
+# AWS blast radius check
+
+This checks one AWS account for the risks described in the guide [How to reduce your AWS blast radius without breaking production](https://facets.cloud/blog/reduce-aws-blast-radius). Your "blast radius" is everything an attacker can reach if they get into one of your apps.
+
+It only reads settings and logs. It changes nothing.
+
+## What the report covers
+
+Roles that can give themselves full control of the account (`*` or `iam:*` on every resource) come first.
+
+1. Signs that someone is already in: new users and keys, role changes, turned-off logging, Bedrock (AWS AI model) use, and GuardDuty (the AWS threat detection service) in each region.
+2. Roles with too much access, internet-facing apps first.
+3. EC2 and EKS metadata service settings, and pod roles where AWS shows them.
+4. Which roles can read your Terraform state bucket, if you name it.
+5. Up to five things to fix first, with the guide step for each.
+
+The report says "this may be a break-in" at the top for a high severity GuardDuty finding, for logging or GuardDuty being turned off, or for one identity being refused AI model calls in three or more regions. Each can have an innocent reason, and a break-in can happen without any of them.
+
+For each identity behind such a sign, it also lists what else that identity did around the same time (what worked, then what was refused) and whether its access keys are still active.
+
+Large accounts are read page by page. A page that fails does not stop the check: the report lists exactly what was not read. It reads up to 500 CloudTrail results for each event type in each region.
+
+It also lists what it could not check. A short report does not mean the account is safe.
+
+## Who sees your data
+
+- The script runs on your machine and writes `report.md` and `report.json` there. Nothing is sent to Facets and there is no telemetry.
+- **If an AI tool runs it for you, that tool reads your role names and findings.** They go to the company that runs the model. If you do not want that, run the script yourself (below).
+- The report lists weak spots. Keep it private.
+
+It never reads secret values, parameter values, S3 files, EC2 user data or Lambda environment variables.
+
+## You need
+
+- Python 3.9 or later (no extra packages)
+- The AWS CLI version 2, signed in to the account
+
+## Run it without an AI tool
+
+```bash
+git clone https://github.com/Facets-cloud/aws-blast-radius.git
+cd aws-blast-radius
+python3 skills/aws-blast-radius/scripts/scan.py --profile NAME --state-bucket BUCKET
+```
+
+It shows the account ID, identity and regions, then asks you to type the account ID before it scans. Leave out `--state-bucket` if you do not have one.
+
+## Run it with Claude Code or Codex
+
+Both install it from the [Facets marketplace](https://github.com/Facets-cloud/facets-marketplace).
+
+In Claude Code:
+
+```text
+/plugin marketplace add Facets-cloud/facets-marketplace
+/plugin install aws-blast-radius@facets
+```
+
+In Codex:
+
+```sh
+codex plugin marketplace add Facets-cloud/facets-marketplace
+codex plugin add aws-blast-radius@facets
+```
+
+Then ask: "Check my AWS account for blast radius risks."
+
+## Use a read-only role
+
+[`iam-policy.json`](skills/aws-blast-radius/references/iam-policy.json) is read-only, and it lists exactly the calls the script makes. The one other call, `sts get-caller-identity`, needs no permission. The script refuses to make any call that is not on its own list. Replace `YOUR-STATE-BUCKET`, or remove that statement if you have no state bucket. Then create a role with it. `trust.json` says who may use the role; write it for your own sign-in setup.
+
+```bash
+aws iam create-role --role-name blast-radius-check --assume-role-policy-document file://trust.json
+aws iam put-role-policy --role-name blast-radius-check --policy-name blast-radius-check \
+  --policy-document file://skills/aws-blast-radius/references/iam-policy.json
+```
+
+## Limits
+
+- The read-only policy and the Terraform state bucket check have been tested on made-up data only, not yet on a real account.
+- It does not work out full effective access. It reads role policies and flags patterns. It does not apply Deny rules, conditions, permissions boundaries or service control policies.
+- CloudTrail Event history covers 90 days and does not include data events such as S3 file reads.
+- It does not check who can reach a server through firewall rules, or look inside Kubernetes.
+- It works in the standard AWS partition. China and GovCloud were not tried.
+- A missing permission, a result limit or a disabled region is listed as not checked.
+
+## Examples
+
+[`examples/`](examples) holds reports from three made-up accounts: tidy, risky, and one with signs of a break-in.
+
+## Tests
+
+```bash
+python3 -m pytest
+```
+
+The tests use a fake AWS CLI and made-up data. They never call AWS.
+
+## Licence
+
+Apache 2.0, Copyright 2026 Facets Cloud. See [LICENSE](LICENSE).

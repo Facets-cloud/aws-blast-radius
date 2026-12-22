@@ -1,0 +1,482 @@
+{
+ "sts get-caller-identity": {
+  "Account": "111122223333",
+  "Arn": "arn:aws:sts::111122223333:assumed-role/deploy-admin/sam",
+  "UserId": "MADEUP"
+ },
+ "ec2 describe-regions": {
+  "Regions": [
+   {
+    "RegionName": "us-east-1",
+    "OptInStatus": "opt-in-not-required"
+   },
+   {
+    "RegionName": "eu-west-1",
+    "OptInStatus": "opt-in-not-required"
+   },
+   {
+    "RegionName": "ap-east-1",
+    "OptInStatus": "not-opted-in"
+   }
+  ]
+ },
+ "iam get-account-authorization-details": {
+  "RoleDetailList": [
+   {
+    "RoleName": "deploy-admin",
+    "Arn": "arn:aws:iam::111122223333:role/deploy-admin",
+    "Path": "/",
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "codebuild.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole"
+      }
+     ]
+    },
+    "RolePolicyList": [
+     {
+      "PolicyName": "inline",
+      "PolicyDocument": {
+       "Version": "2012-10-17",
+       "Statement": [
+        {
+         "Effect": "Allow",
+         "Action": "*",
+         "Resource": "*"
+        }
+       ]
+      }
+     }
+    ],
+    "AttachedManagedPolicies": [],
+    "InstanceProfileList": []
+   },
+   {
+    "RoleName": "image-resizer",
+    "Arn": "arn:aws:iam::111122223333:role/image-resizer",
+    "Path": "/",
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "ec2.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole"
+      }
+     ]
+    },
+    "RolePolicyList": [
+     {
+      "PolicyName": "inline",
+      "PolicyDocument": {
+       "Version": "2012-10-17",
+       "Statement": [
+        {
+         "Effect": "Allow",
+         "Action": "s3:*",
+         "Resource": "*"
+        },
+        {
+         "Effect": "Allow",
+         "Action": [
+          "iam:PassRole",
+          "secretsmanager:GetSecretValue"
+         ],
+         "Resource": "*"
+        }
+       ]
+      }
+     }
+    ],
+    "AttachedManagedPolicies": [],
+    "InstanceProfileList": [
+     {
+      "InstanceProfileName": "image-resizer"
+     }
+    ]
+   },
+   {
+    "RoleName": "eks-node",
+    "Arn": "arn:aws:iam::111122223333:role/eks-node",
+    "Path": "/",
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "ec2.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole"
+      }
+     ]
+    },
+    "RolePolicyList": [
+     {
+      "PolicyName": "inline",
+      "PolicyDocument": {
+       "Version": "2012-10-17",
+       "Statement": [
+        {
+         "Effect": "Allow",
+         "Action": [
+          "ec2:Describe*",
+          "ssm:GetParameter"
+         ],
+         "Resource": "*"
+        }
+       ]
+      }
+     }
+    ],
+    "AttachedManagedPolicies": [],
+    "InstanceProfileList": [
+     {
+      "InstanceProfileName": "eks-node"
+     }
+    ]
+   },
+   {
+    "RoleName": "vendor-reporting",
+    "Arn": "arn:aws:iam::111122223333:role/vendor-reporting",
+    "Path": "/",
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Allow",
+       "Principal": {
+        "AWS": "arn:aws:iam::999988887777:root"
+       },
+       "Action": "sts:AssumeRole"
+      }
+     ]
+    },
+    "RolePolicyList": [
+     {
+      "PolicyName": "inline",
+      "PolicyDocument": {
+       "Version": "2012-10-17",
+       "Statement": [
+        {
+         "Effect": "Allow",
+         "Action": [
+          "rds:CopyDBSnapshot",
+          "rds:ModifyDBSnapshotAttribute"
+         ],
+         "Resource": "*"
+        }
+       ]
+      }
+     }
+    ],
+    "AttachedManagedPolicies": [],
+    "InstanceProfileList": []
+   },
+   {
+    "RoleName": "billing-worker",
+    "Arn": "arn:aws:iam::111122223333:role/billing-worker",
+    "Path": "/",
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Allow",
+       "Principal": {
+        "Federated": "arn:aws:iam::111122223333:oidc-provider/oidc.eks.example"
+       },
+       "Action": "sts:AssumeRoleWithWebIdentity",
+       "Condition": {
+        "StringEquals": {
+         "oidc.eks.example:sub": "system:serviceaccount:billing:worker"
+        }
+       }
+      }
+     ]
+    },
+    "RolePolicyList": [
+     {
+      "PolicyName": "inline",
+      "PolicyDocument": {
+       "Version": "2012-10-17",
+       "Statement": [
+        {
+         "Effect": "Allow",
+         "Action": "dynamodb:*",
+         "Resource": "arn:aws:dynamodb:us-east-1:111122223333:table/billing"
+        }
+       ]
+      }
+     }
+    ],
+    "AttachedManagedPolicies": [],
+    "InstanceProfileList": []
+   }
+  ],
+  "UserDetailList": [
+   {
+    "UserName": "ci-uploader",
+    "Arn": "arn:aws:iam::111122223333:user/ci-uploader",
+    "UserPolicyList": [
+     {
+      "PolicyName": "p",
+      "PolicyDocument": {
+       "Version": "2012-10-17",
+       "Statement": [
+        {
+         "Effect": "Allow",
+         "Action": "s3:GetObject",
+         "Resource": "arn:aws:s3:::acme-terraform-state/*"
+        }
+       ]
+      }
+     }
+    ],
+    "AttachedManagedPolicies": [],
+    "GroupList": []
+   }
+  ],
+  "GroupDetailList": [],
+  "Policies": []
+ },
+ "iam list-access-keys ci-uploader": {
+  "AccessKeyMetadata": [
+   {
+    "AccessKeyId": "AKIAMADEUPEXAMPLE001",
+    "Status": "Active",
+    "CreateDate": "2024-03-02T10:00:00+00:00"
+   }
+  ]
+ },
+ "iam get-login-profile ci-uploader": {
+  "__error__": "NoSuchEntity"
+ },
+ "ec2 describe-instances us-east-1": {
+  "Reservations": [
+   {
+    "Instances": [
+     {
+      "InstanceId": "i-0bbb",
+      "State": {
+       "Name": "running"
+      },
+      "IamInstanceProfile": {
+       "Arn": "arn:aws:iam::111122223333:instance-profile/image-resizer"
+      },
+      "MetadataOptions": {
+       "HttpEndpoint": "enabled",
+       "HttpTokens": "optional",
+       "HttpPutResponseHopLimit": 2
+      },
+      "Tags": [
+       {
+        "Key": "Name",
+        "Value": "image-resizer"
+       }
+      ],
+      "PublicIpAddress": "203.0.113.10",
+      "UserData": "FAKESECRET-do-not-print"
+     },
+     {
+      "InstanceId": "i-0ccc",
+      "State": {
+       "Name": "running"
+      },
+      "IamInstanceProfile": {
+       "Arn": "arn:aws:iam::111122223333:instance-profile/eks-node"
+      },
+      "MetadataOptions": {
+       "HttpEndpoint": "enabled",
+       "HttpTokens": "required",
+       "HttpPutResponseHopLimit": 2
+      },
+      "Tags": [
+       {
+        "Key": "Name",
+        "Value": "shop-node-1"
+       },
+       {
+        "Key": "eks:cluster-name",
+        "Value": "shop"
+       }
+      ]
+     },
+     {
+      "InstanceId": "i-0ddd",
+      "State": {
+       "Name": "running"
+      },
+      "IamInstanceProfile": {
+       "Arn": "arn:aws:iam::111122223333:instance-profile/image-resizer"
+      },
+      "MetadataOptions": {
+       "HttpEndpoint": "enabled",
+       "HttpTokens": "required",
+       "HttpPutResponseHopLimit": 1
+      },
+      "Tags": [
+       {
+        "Key": "Name",
+        "Value": "report-job"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "eks list-clusters us-east-1": {
+  "clusters": [
+   "shop"
+  ]
+ },
+ "eks list-nodegroups": {
+  "nodegroups": [
+   "general"
+  ]
+ },
+ "eks describe-nodegroup": {
+  "nodegroup": {
+   "nodeRole": "arn:aws:iam::111122223333:role/eks-node"
+  }
+ },
+ "eks list-pod-identity-associations": {
+  "associations": [
+   {
+    "associationId": "a-1"
+   }
+  ]
+ },
+ "eks describe-pod-identity-association": {
+  "association": {
+   "namespace": "shop",
+   "serviceAccount": "cart",
+   "roleArn": "arn:aws:iam::111122223333:role/image-resizer"
+  }
+ },
+ "s3api get-bucket-policy": {
+  "Policy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"AWS\": \"arn:aws:iam::999988887777:role/backup\"}, \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:s3:::acme-terraform-state/*\"}]}"
+ },
+ "cloudtrail lookup-events us-east-1 CreateRole": {
+  "Events": [
+   {
+    "EventName": "CreateRole",
+    "CloudTrailEvent": "{\"eventName\": \"CreateRole\", \"eventTime\": \"2026-11-30T09:12:00Z\", \"userIdentity\": {\"arn\": \"arn:aws:sts::111122223333:assumed-role/deploy-admin/sam\"}, \"sourceIPAddress\": \"198.51.100.7\", \"requestParameters\": {\"roleName\": \"billing-worker\", \"assumeRolePolicyDocument\": \"FAKESECRET-do-not-print\"}}"
+   }
+  ]
+ },
+ "cloudtrail lookup-events us-east-1 CreateLoginProfile": {
+  "Events": [
+   {
+    "EventName": "CreateLoginProfile",
+    "CloudTrailEvent": "{\"eventName\": \"CreateLoginProfile\", \"eventTime\": \"2026-11-02T08:00:00Z\", \"userIdentity\": {\"arn\": \"arn:aws:iam::111122223333:user/ci-uploader\"}, \"sourceIPAddress\": \"198.51.100.7\", \"requestParameters\": {\"userName\": \"ci-uploader\", \"password\": \"FAKESECRET-do-not-print\"}, \"responseElements\": {\"secret\": \"FAKESECRET-do-not-print\"}, \"additionalEventData\": {\"x\": \"FAKESECRET-do-not-print\"}}"
+   }
+  ]
+ },
+ "cloudtrail lookup-events eu-west-1 InvokeModel": {
+  "Events": [
+   {
+    "EventName": "InvokeModel",
+    "CloudTrailEvent": "{\"eventName\": \"InvokeModel\", \"eventTime\": \"2026-12-20T03:00:00Z\", \"userIdentity\": {\"arn\": \"arn:aws:iam::111122223333:user/ci-uploader\"}, \"sourceIPAddress\": \"192.0.2.66\", \"requestParameters\": {\"modelId\": \"anthropic.claude-example\"}}"
+   }
+  ]
+ },
+ "cloudtrail describe-trails": {
+  "trailList": [
+   {
+    "Name": "org-trail",
+    "HomeRegion": "us-east-1",
+    "TrailARN": "arn:aws:cloudtrail:us-east-1:111122223333:trail/org-trail"
+   }
+  ]
+ },
+ "cloudtrail get-trail-status": {
+  "IsLogging": false
+ },
+ "guardduty list-detectors": {
+  "DetectorIds": [
+   "d1"
+  ]
+ },
+ "guardduty get-detector": {
+  "Status": "ENABLED"
+ },
+ "guardduty list-findings": {
+  "FindingIds": [
+   "f1"
+  ]
+ },
+ "guardduty list-detectors eu-west-1": {
+  "DetectorIds": []
+ },
+ "guardduty get-findings": {
+  "Findings": [
+   {
+    "Type": "UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration.OutsideAWS",
+    "Severity": 8,
+    "UpdatedAt": "2026-12-20T02:00:00Z",
+    "Resource": {
+     "ResourceType": "AccessKey",
+     "AccessKeyDetails": {
+      "UserName": "image-resizer"
+     }
+    }
+   }
+  ]
+ },
+ "cloudtrail lookup-events us-east-1 CreateAccessKey": {
+  "Events": [
+   {
+    "EventName": "CreateAccessKey",
+    "CloudTrailEvent": "{\"eventName\": \"CreateAccessKey\", \"eventTime\": \"2026-12-20T02:14:00Z\", \"userIdentity\": {\"arn\": \"arn:aws:iam::111122223333:user/ci-uploader\"}, \"sourceIPAddress\": \"192.0.2.66\", \"requestParameters\": {\"userName\": \"support-tmp\"}}"
+   }
+  ]
+ },
+ "cloudtrail lookup-events us-east-1 CreateUser": {
+  "Events": [
+   {
+    "EventName": "CreateUser",
+    "CloudTrailEvent": "{\"eventName\": \"CreateUser\", \"eventTime\": \"2026-12-20T02:13:00Z\", \"userIdentity\": {\"arn\": \"arn:aws:iam::111122223333:user/ci-uploader\"}, \"sourceIPAddress\": \"192.0.2.66\", \"requestParameters\": {\"userName\": \"support-tmp\"}}"
+   }
+  ]
+ },
+ "cloudtrail lookup-events us-east-1 StopLogging": {
+  "Events": [
+   {
+    "EventName": "StopLogging",
+    "CloudTrailEvent": "{\"eventName\": \"StopLogging\", \"eventTime\": \"2026-12-20T02:20:00Z\", \"userIdentity\": {\"arn\": \"arn:aws:iam::111122223333:user/ci-uploader\"}, \"sourceIPAddress\": \"192.0.2.66\", \"requestParameters\": {\"name\": \"org-trail\"}}"
+   }
+  ]
+ },
+ "cloudtrail lookup-events us-east-1 ci-uploader": {
+  "Events": [
+   {
+    "EventName": "StopLogging",
+    "CloudTrailEvent": "{\"eventName\": \"StopLogging\", \"eventTime\": \"2026-12-20T02:20:00Z\", \"sourceIPAddress\": \"192.0.2.66\", \"requestParameters\": {\"name\": \"org-trail\"}, \"userIdentity\": {\"arn\": \"arn:aws:iam::111122223333:user/ci-uploader\", \"accessKeyId\": \"AKIAMADEUPEXAMPLE001\"}}"
+   },
+   {
+    "EventName": "CreateAccessKey",
+    "CloudTrailEvent": "{\"eventName\": \"CreateAccessKey\", \"eventTime\": \"2026-12-20T02:14:00Z\", \"sourceIPAddress\": \"192.0.2.66\", \"requestParameters\": {\"userName\": \"support-tmp\"}, \"userIdentity\": {\"arn\": \"arn:aws:iam::111122223333:user/ci-uploader\", \"accessKeyId\": \"AKIAMADEUPEXAMPLE001\"}}"
+   },
+   {
+    "EventName": "CreateUser",
+    "CloudTrailEvent": "{\"eventName\": \"CreateUser\", \"eventTime\": \"2026-12-20T02:13:00Z\", \"sourceIPAddress\": \"192.0.2.66\", \"requestParameters\": {\"userName\": \"support-tmp\"}, \"userIdentity\": {\"arn\": \"arn:aws:iam::111122223333:user/ci-uploader\", \"accessKeyId\": \"AKIAMADEUPEXAMPLE001\"}}"
+   },
+   {
+    "EventName": "GetSecretValue",
+    "CloudTrailEvent": "{\"eventName\": \"GetSecretValue\", \"eventTime\": \"2026-12-20T02:05:00Z\", \"sourceIPAddress\": \"192.0.2.66\", \"requestParameters\": {\"secretId\": \"demo/report-db\"}, \"userIdentity\": {\"arn\": \"arn:aws:iam::111122223333:user/ci-uploader\", \"accessKeyId\": \"AKIAMADEUPEXAMPLE001\"}}"
+   },
+   {
+    "EventName": "AttachUserPolicy",
+    "CloudTrailEvent": "{\"eventName\": \"AttachUserPolicy\", \"eventTime\": \"2026-12-20T02:16:00Z\", \"sourceIPAddress\": \"192.0.2.66\", \"requestParameters\": {\"userName\": \"support-tmp\"}, \"userIdentity\": {\"arn\": \"arn:aws:iam::111122223333:user/ci-uploader\", \"accessKeyId\": \"AKIAMADEUPEXAMPLE001\"}, \"errorCode\": \"AccessDenied\"}"
+   }
+  ]
+ }
+}
