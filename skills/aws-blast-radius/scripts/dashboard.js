@@ -637,7 +637,10 @@ function start() {
     el("p", { class: "soft" }, "Checked by " + short(D.identity) + " at " + D.time + " in "
       + plural(D.regions.length, "region", "regions") + ". ",
       "Not finding something does not mean it is not there. ",
-      el("a", { href: D.guide, rel: "noreferrer" }, "Read the guide"), ".")));
+      el("a", { href: D.guide, rel: "noreferrer" }, "Read the guide"), "."),
+    D.assessment && soft("Want help with the roles? Facets offers a ",
+      el("a", { href: D.assessment, rel: "noreferrer" }, "free assessment"),
+      ": one AWS account, read-only, up to ten servers or databases and their roles. It shows which have too much access.")));
   route();
 }
 

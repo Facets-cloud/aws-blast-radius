@@ -724,7 +724,7 @@ def sign_age(data):
     return max((datetime.date.fromisoformat(day(data["time"])) - datetime.date.fromisoformat(day(newest))).days, 0)
 
 
-def page_data(data, guide):
+def page_data(data, guide, assessment=""):
     roles = role_rows(data)
     signs = data.get("signs", [])
     gaps = []
@@ -740,7 +740,7 @@ def page_data(data, guide):
         gaps.append(unread)
     return {
         "account": data["account"], "identity": data["identity"], "time": data["time"],
-        "regions": data["regions"], "guide": guide,
+        "regions": data["regions"], "guide": guide, "assessment": assessment,
         "scope": [plain(line) for line in data.get("scope", [])],
         "others": data.get("other_accounts", []),
         "gaps": gaps,
@@ -785,7 +785,7 @@ def source_hash(text):
     return "'sha256-" + base64.b64encode(hashlib.sha256(text.encode()).digest()).decode() + "'"
 
 
-def build(data, guide):
+def build(data, guide, assessment=""):
     style = (HERE / "dashboard.css").read_text()
     script = (HERE / "dashboard.js").read_text()
     policy = (f"default-src 'none'; style-src {source_hash(style)}; script-src {source_hash(script)}; "
@@ -803,7 +803,7 @@ def build(data, guide):
         "</head>",
         "<body>",
         '<div id="app"><noscript>This page needs JavaScript. Read report.md instead.</noscript></div>',
-        f'<script type="application/json" id="data">{embed(page_data(data, guide))}</script>',
+        f'<script type="application/json" id="data">{embed(page_data(data, guide, assessment))}</script>',
         f"<script>{script}</script>",
         "</body>",
         "</html>",

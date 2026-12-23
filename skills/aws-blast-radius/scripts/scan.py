@@ -1872,7 +1872,7 @@ def main(argv=None):
     os.makedirs(args.out, exist_ok=True)
     write(os.path.join(args.out, "report.md"), report)
     write(os.path.join(args.out, "report.json"), json.dumps(data, indent=2))
-    write(os.path.join(args.out, "report.html"), dashboard.build(data, GUIDE))
+    write(os.path.join(args.out, "report.html"), dashboard.build(data, GUIDE, ASSESSMENT))
     print(f"Report written to {os.path.abspath(os.path.join(args.out, 'report.html'))}, "
           "with report.md and report.json next to it")
     return 0
