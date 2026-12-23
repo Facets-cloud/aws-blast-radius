@@ -1,11 +1,26 @@
 {
   "name": "aws-blast-radius",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Read-only check of one AWS account for blast radius risks.",
   "author": {
     "name": "Facets.cloud",
     "url": "https://github.com/Facets-cloud"
   },
   "license": "Apache-2.0",
-  "repository": "https://github.com/Facets-cloud/aws-blast-radius"
+  "repository": "https://github.com/Facets-cloud/aws-blast-radius",
+  "homepage": "https://www.facets.cloud/blog/reduce-aws-blast-radius",
+  "documentationUrl": "https://github.com/Facets-cloud/aws-blast-radius#readme",
+  "supportUrl": "https://github.com/Facets-cloud/aws-blast-radius/issues",
+  "privacyPolicyUrl": "https://www.facets.cloud/privacy-policy",
+  "keywords": [
+    "aws",
+    "security",
+    "iam",
+    "least-privilege",
+    "guardduty",
+    "eks",
+    "terraform",
+    "audit"
+  ],
+  "icon": "./.claude-plugin/icon.png"
 }
