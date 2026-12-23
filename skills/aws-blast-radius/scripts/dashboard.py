@@ -7,6 +7,7 @@ network at all.
 import base64
 import datetime
 import hashlib
+import ipaddress
 import json
 import re
 from pathlib import Path
@@ -344,6 +345,32 @@ def few(words, total, shown):
     return ", ".join(words[:shown]) + (f" and {rest} more" if rest > 0 else "")
 
 
+def unread_words(inside, mark=str):
+    """What was not read inside Kubernetes, or ''. Such a cluster must never look safe."""
+    unread = inside.get("unread", [])
+    said = []
+    if unread:
+        total = len(unread) + len(inside.get("clusters", []))
+        said.append(f"{len(unread)} of {count_of(total, 'cluster')} {'was' if len(unread) == 1 else 'were'} "
+                    f"not read ({few([mark(c['cluster']) for c in unread], len(unread), 3)}). A path may be there.")
+    if inside.get("list_incomplete"):
+        said.append("Clusters could not be listed in every region.")
+    return " ".join(said)
+
+
+def path_lines(paths):
+    """(title, why, how many other apps) for the worst likely path, in short plain words."""
+    worst = paths[0]
+    if worst["how"].startswith("the node's role"):
+        role = f"Its pods can use their server's role {worst['role']}, which has harmful access"
+    else:
+        role = f"Its role {worst['role']} has harmful access"
+    why = (f"{worst['app']} in cluster {worst['cluster']} is behind a public load balancer. "
+           f"{role}: {worst['harm']}")
+    others = len({(p["cluster"], p["app"]) for p in paths}) - 1
+    return f"Close the path from the internet to {worst['app']}", why, others
+
+
 def exposed_action(data, roles):
     by_name = {r["name"]: r for r in roles}
     harm = {n for n, r in by_name.items() if harmful(r)}
@@ -385,21 +412,28 @@ def exposed_action(data, roles):
         more.append(f"{count_of(len(servers), 'server')} with a harmful role, {public} of them open.")
     elif services:
         more.append("No app with harmful access seen.")
+    unread = unread_words(inside)
+    title = "Protect what is open to the internet"
     if paths:
-        more.append(f"Likely path to harm for {count_of(len({p['app'] for p in paths}), 'app')}. "
-                    "Open does not mean breakable.")
+        title, why, others = path_lines(paths)
+        more_apps = f"{count_of(others, 'more app')} {'has' if others == 1 else 'have'} a likely path. " if others else ""
+        more = [f"{more_apps}Likely, not proven: nobody tried to break in."]
     elif inside.get("not_understood"):
         more.append("Some ways pods get roles were not understood, so a path may be missing.")
+    elif unread:
+        pass
     elif inside.get("clusters") and not any(c["not_read"] for c in inside["clusters"]):
         more.append("No likely path to harm found in the clusters read.")
     elif services:
         more.append("AWS does not show if one reaches the other.")
+    if unread:
+        more.append(unread)
     removable = len(inside.get("empty", []))
     if removable:
         more.append(f"{count_of(removable, 'public load balancer')} with no pods behind "
                     f"{'it' if removable == 1 else 'them'}: check and remove.")
     found = action(
-        "exposed", "Protect what is open to the internet", why,
+        "exposed", title, why,
         "Someone breaks into an open app and uses its role.",
         [*(f"path:{n}" for n in range(len(paths))), *(f"open:{n}" for n in services), *(f"app:{n}" for n in apps),
          *(i["id"] for i in servers)], "exposure",
@@ -562,7 +596,11 @@ def actions(data, roles):
         metadata_action(data, roles),
         shared_action(roles),
     ]
-    return [a for a in found if a]
+    found = [a for a in found if a]
+    # A likely path from the internet to harm comes before everything else.
+    if data.get("kubernetes", {}).get("paths"):
+        found.sort(key=lambda a: a["id"] != "exposed")
+    return found
 
 
 def key_states(data):
@@ -581,12 +619,42 @@ def key_states(data):
     return found
 
 
+# The break-in line looks this far back from the first sign, because an attacker is often in before it shows.
+EARLY_DAYS = 7
+CHANGE_VERBS = ("Create", "Put", "Update", "Attach", "Add", "Set", "Modify", "Authorize")
+
+
+def is_address(text):
+    """An IP address, not the name of an AWS service that made the call."""
+    try:
+        ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    return True
+
+
+def counted_from(signs):
+    """The day changes are counted from: worked out from the signs on every run. '' if no sign has a date."""
+    first = min((day(s["first"]) for s in signs if s.get("first")), default="")
+    return first and str(datetime.date.fromisoformat(first) - datetime.timedelta(days=EARLY_DAYS))
+
+
 def made_events(data):
-    """What was made or changed: identity changes by anyone, and anything a flagged identity created."""
-    found = [e for e in data.get("events", []) if e["event"] in IAM_EVENTS]
-    found += [e for a in data.get("activity", []) for e in a["events"]
-              if e["event"] in IAM_EVENTS or e["event"].startswith("Create") or e["event"] == "RunInstances"]
-    return list({(e["time"], e["event"], e["who"], str(e["target"])): e for e in found if not e["error"]}.values())
+    """(what was made or changed that counts, how many older changes do not).
+
+    Counted: anything by a flagged identity or from a flagged address at any time, and anything from
+    EARLY_DAYS before the first sign onward.
+    """
+    signs = data.get("signs", [])
+    since = counted_from(signs)
+    flagged = {s["who"] for s in signs if s.get("who")}
+    addresses = {a for s in signs for a in s.get("from", []) if is_address(a)}
+    found = data.get("events", []) + [e for a in data.get("activity", []) for e in a["events"]]
+    found = list({(e["time"], e["event"], e["who"], str(e["target"])): e for e in found
+                  if not e["error"] and (e["event"] in IAM_EVENTS or e["event"] == "RunInstances"
+                                         or e["event"].startswith(CHANGE_VERBS))}.values())
+    counted = [e for e in found if e["who"] in flagged or e.get("from") in addresses or day(e["time"]) >= since]
+    return counted, len(found) - len(counted)
 
 
 MADE_WORDS = {"CreateUser": "new user", "CreateAccessKey": "new access key", "CreateRole": "new role",
@@ -598,7 +666,7 @@ def made_words(made):
     """'1 new user, 2 permission changes'. Each event is on the Activity tab."""
     counts = {}
     for e in made:
-        other = "permission change" if e["event"] in IAM_EVENTS else "other new item"
+        other = "permission change" if e["event"] in IAM_EVENTS else "other change"
         words = MADE_WORDS.get(e["event"], other)
         counts[words] = counts.get(words, 0) + 1
     return ", ".join(count_of(n, words) for words, n in counts.items())
@@ -612,7 +680,7 @@ def search_cut_short(data):
 
 def breakin(data, age):
     """One line about signs of a break-in. Quiet only when every key behind every sign is off, nothing
-    new was seen and the search for it finished."""
+    counted was made or changed, and the search for it finished."""
     signs = data.get("signs", [])
     if not signs:
         return {"state": "none", "text": "No sign of a break-in was seen. One can happen without a sign.", "how": []}
@@ -625,44 +693,60 @@ def breakin(data, age):
            "Keep the evidence. Do not delete anything yet.",
            "Close the way in, remove what was added, and change passwords and keys."]
     off = all(s == "off" for s in behind)
-    made, cut = made_events(data), search_cut_short(data)
+    (made, older), cut = made_events(data), search_cut_short(data)
+    since = counted_from(signs)
+    window = (f"since {since} ({EARLY_DAYS} days before the first sign) or by a flagged identity or address"
+              if since else "at any time")
+    rest = f" {count_of(older, 'older change')} {'is' if older == 1 else 'are'} in Activity." if older else ""
+    earlier = " The attacker may have been in earlier than the first sign."
     if off and not made and not cut:
         return {"state": "quiet", "how": how,
-                "text": f"Break-in: {head}. The keys are off or deleted. Searched {LOOKBACK_DAYS} days of the "
-                        "activity log (CloudTrail) for new or changed users, keys, sign-in passwords, roles and "
-                        "policies, and what the flagged identities created around then: none seen. "
-                        "Confirm who did it."}
-    why = ["A key behind them is still active." if "active" in behind
+                "text": f"Break-in: {head}. The keys are off or deleted. No new or changed users, keys, sign-in "
+                        f"passwords, roles or policies were seen {window}, in {LOOKBACK_DAYS} days of the activity "
+                        f"log (CloudTrail).{rest}{earlier} Confirm who did it."}
+    why = ["A key is still active." if "active" in behind
            else "The keys are off or deleted." if off else "It is not known if access was stopped."]
     if made:
         ordered = sorted(made, key=lambda e: e["time"])
-        why.append(f"The activity log also shows {made_words(ordered)}. Check that your team did each one.")
+        why.append(f"Changed {window}: {made_words(ordered)}.")
+    elif not cut:
+        why.append(f"No change was seen {window}.")
     if cut:
         why.append("The log search did not finish, so something new may be missing.")
-    return {"state": "red", "how": how, "text": f"Possible break-in: {head}. {' '.join(why)}"}
+    return {"state": "red", "how": how, "text": f"Possible break-in: {head}. {' '.join(why)}{rest}{earlier}"}
+
+
+def sign_age(data):
+    """Days between the newest sign and the check."""
+    newest = max((s["last"] for s in data.get("signs", [])), default="")
+    if not newest:
+        return 0
+    return max((datetime.date.fromisoformat(day(data["time"])) - datetime.date.fromisoformat(day(newest))).days, 0)
 
 
 def page_data(data, guide):
     roles = role_rows(data)
     signs = data.get("signs", [])
-    newest = max((s["last"] for s in signs), default="")
-    age = max((datetime.date.fromisoformat(day(data["time"])) - datetime.date.fromisoformat(day(newest))).days,
-              0) if newest else 0
     gaps = []
     if data.get("roles_read", "all") != "all":
         gaps.append("Some roles could not be read, so role counts are not complete.")
     if not data.get("users_read", True):
         gaps.append("Users and their keys could not be read.")
     missed = not_checked(data)
+    listed = actions(data, roles)
+    unread = unread_words(data.get("kubernetes", {}))
+    # Without the "open to the internet" row to say it, unread clusters are named above the list.
+    if unread and not any(a["id"] == "exposed" for a in listed):
+        gaps.append(unread)
     return {
         "account": data["account"], "identity": data["identity"], "time": data["time"],
         "regions": data["regions"], "guide": guide,
         "scope": [plain(line) for line in data.get("scope", [])],
         "others": data.get("other_accounts", []),
         "gaps": gaps,
-        "breakin": breakin(data, age),
+        "breakin": breakin(data, sign_age(data)),
         "actions": [{**a, "why": plain(a["why"]), "more": [plain(x) for x in a.get("more", [])]}
-                    for a in actions(data, roles)],
+                    for a in listed],
         "signs": [{"text": plain(s["text"]), "first": day(s["first"]), "last": day(s["last"])} for s in signs],
         "identities": identity_panels(data),
         "kinds": [{"key": k, "label": label} for k, label in KINDS],
@@ -680,6 +764,7 @@ def page_data(data, guide):
         "open": data.get("public_services", []),
         "workloads": data.get("workloads", []),
         "kubernetes": data.get("kubernetes", {"read": False}),
+        "unread": unread,
         "seen_days": data.get("seen", {}).get("days"),
         "seen_window": data.get("seen", {}).get("window", []),
         "missed": [page_words(m) for m in missed if m["what"] != "whole region" and not script_error(m)],

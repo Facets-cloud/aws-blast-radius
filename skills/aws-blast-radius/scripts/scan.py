@@ -672,7 +672,13 @@ def read_guardduty(aws, regions):
             for f in got.get("Findings", []):
                 resource = f.get("Resource", {})
                 user = resource.get("AccessKeyDetails", {})
+                service = f.get("Service", {})
+                remote = [(v or {}).get("RemoteIpDetails", {}).get("IpAddressV4")
+                          for v in service.get("Action", {}).values() if isinstance(v, dict)]
                 entry["findings"].append({
+                    # When it began, which can be long before the last update.
+                    "first": clean(service.get("EventFirstSeen") or f.get("CreatedAt") or f.get("UpdatedAt", "")),
+                    "from": [clean(ip) for ip in remote if ip],
                     "user": clean(user.get("UserName", "")) if user.get("UserType") == "IAMUser" else "",
                     "type": clean(f.get("Type")), "severity": f.get("Severity", 0),
                     "resource": clean(resource.get("AccessKeyDetails", {}).get("UserName")
@@ -1085,58 +1091,68 @@ def api_addresses(aws, places):
     return eks
 
 
-def show_kubernetes(aws, kubeconfig, regions):
-    """The start screen for --kubeconfig. Refused or unreachable access shows here, not after the scan."""
-    path, context_list = kubeconfig
+def show_kubernetes(aws, context_list, regions):
+    """Every EKS cluster on the start screen: will be read, refused, not reached or no kubeconfig.
+
+    context_list: [(kubeconfig, context, API address)], empty without --kubeconfig.
+    """
     before = len(aws.not_checked)
     places = [(region, name) for region in regions
               for name in (aws.call("eks", "list-clusters", region, limit=LIST_LIMIT) or {}).get("clusters", [])]
-    eks = api_addresses(aws, places)
-    print("Kubernetes (--kubeconfig):\n"
-          "  Will be read: services, ingresses, pods, service accounts, in all namespaces.\n"
-          "  Not read: secrets, config maps and other config files. Nothing is changed.")
+    if context_list:
+        eks = api_addresses(aws, places)
+        print("Kubernetes (--kubeconfig):\n"
+              "  Will be read: services, ingresses, pods, service accounts, in all namespaces.\n"
+              "  Not read: secrets, config maps and other config files. Nothing is changed.")
+    else:
+        eks = {}
+        print("Kubernetes: nothing inside a cluster is read without --kubeconfig FILE (repeat it for more files).")
     for item in aws.not_checked[before:]:
         print(f"  NOT READ: {clean(item['what'])} in {clean(item['region'])}: {item['why']}.")
-    asked = set()
-    for context, server in context_list:
+    ways = {}
+    for path, context, server in context_list:
         cluster = eks.get(kube.address(server))
         if not cluster:
             print(f"  Context {clean(context)}: not read, it is not an EKS cluster of this account in these regions.")
             continue
-        key = (cluster["region"], cluster["cluster"])
-        if key in asked:
+        ways.setdefault((cluster["region"], cluster["cluster"]), []).append((path, context))
+    for region, name in places:
+        head = f"  Cluster {clean(name)} ({region}):"
+        if (region, name) not in ways:
+            print(f"{head} no kubeconfig, it will not be read.")
             continue
-        asked.add(key)
-        head = f"  Cluster {clean(cluster['cluster'])} ({cluster['region']}), context {clean(context)}:"
-        refused, allowed, unknown, reason = kube.access(path, context)
-        if reason:
+        tried = [(context, *kube.access(path, context)) for path, context in ways[(region, name)]]
+        reached = [t for t in tried if not t[4]]
+        if not reached:
+            context, *_, reason = tried[0]
             label = "REFUSED" if reason.startswith("access refused") else "NOT REACHED"
-            print(f"{head} {label}: {reason.removeprefix('access refused: ')}. It will not be read.")
+            print(f"{head} {label}: {reason.removeprefix('access refused: ')}. It will not be read "
+                  f"(context {clean(context)}).")
             continue
-        if refused:
-            print(f"{head} REFUSED: may not list {', '.join(refused)}. These will not be read.")
+        refused = [r for r in kube.ALLOWED if all(r in t[1] for t in reached)]
+        allowed = [words for _, _, words in kube.CHANGES if any(words in t[2] for t in reached)]
+        with_ = f"context {', '.join(clean(t[0]) for t in reached)}"
+        if len(refused) == len(kube.ALLOWED):
+            print(f"{head} REFUSED: may not list {', '.join(refused)}. It will not be read ({with_}).")
+        elif refused:
+            print(f"{head} partly REFUSED: may not list {', '.join(refused)}. The rest will be read ({with_}).")
         else:
-            print(f"{head} may list all four.")
+            print(f"{head} will be read, may list all four ({with_}).")
         if allowed:
             print(f"    Warning: this kubeconfig can do more than read: {', '.join(allowed)}. This script only\n"
                   "    reads, but a view-only kubeconfig is safer.")
-        elif unknown:
+        elif any(t[3] for t in reached):
             print("    Note: could not tell whether this kubeconfig can change things.")
         else:
             print(f"    Asked about {len(kube.CHANGES)} kinds of change, none allowed. Other rights were not checked.")
-    for region, name in places:
-        if (region, name) not in asked:
-            print(f"  Cluster {clean(name)} ({region}): not read, no context for it in the kubeconfig.")
     if not places:
         print("  No EKS clusters found in these regions.")
 
 
-def read_kubernetes(aws, kubeconfig, places):
-    """kubeconfig is (path, contexts)."""
-    path, context_list = kubeconfig
+def read_kubernetes(aws, context_list, places):
     eks = api_addresses(aws, places)
     print("Reading Kubernetes services, ingresses, pods and service accounts...", file=sys.stderr)
-    return kube.read(path, context_list, eks, aws.miss)
+    return kube.read(context_list, eks, aws.miss)
 
 
 def add_joined(workload_rows, joined, iam):
@@ -1153,7 +1169,8 @@ def add_joined(workload_rows, joined, iam):
                 if role["role"] in (iam or {}).get("roles", {}):
                     row["role_last_used"] = iam["roles"][role["role"]]["last_used"]
                 workload_rows.append(row)
-            row["exposed"] = f"Behind public load balancer {found['balancer']}"
+            behind = f"Behind public load balancer {found['balancer']} in cluster {found['cluster']}"
+            row["exposed"] = f"{row['exposed']}. {behind}" if row.get("exposed", "").startswith("Behind") else behind
 
 
 def kubernetes_lines(found):
@@ -1162,11 +1179,15 @@ def kubernetes_lines(found):
     if not found["read"]:
         return lines + ["Not read. Run again with `--kubeconfig FILE` to see which pods sit behind each public "
                         "load balancer, which role they use, and which pods can use their server's role."]
+    unread = dashboard.unread_words(found, code)
     if not found["clusters"]:
-        return lines + ["No cluster was read. See what could not be checked."]
+        return lines + ["No cluster was read. " + (unread or "See what could not be checked.")]
     for c in found["clusters"]:
         missed = f", but not: {', '.join(c['not_read'])}" if c["not_read"] else ""
         lines.append(f"Read {code(c['cluster'])} ({c['region']}), {c['pods']} running or waiting pods{missed}.")
+
+    if unread:
+        lines += ["", f"**{unread}**"]
 
     def capped(rows, line, empty):
         more = [f"- {len(rows) - 40} more are in report.json."] if len(rows) > 40 else []
@@ -1183,11 +1204,13 @@ def kubernetes_lines(found):
 
     lines += capped(found["paths"], path_line,
         "Some ways pods get roles were not understood, so a path may be missing. See Not joined."
-        if found["not_understood"] else "None was found in what was read.")
+        if found["not_understood"] else "None was found in the clusters read. A path may be in one that was not."
+        if unread else "None was found in what was read.")
     lines += ["", "### Pods that can use their server's (node's) role", ""]
     lines += capped(found["node_role_pods"], lambda p: (
         f"- {p['pods']} pod(s) of {code(p['app'])} in {code(p['cluster'])}: role {code(p['role'])}, "
-        f"{p['why']}{': ' + p['harm'] if p['harm'] else ''}"), "None was seen in what was read.")
+        f"{p['why']}{': ' + p['harm'] if p['harm'] else ''}"), "None was seen in the clusters read." if unread
+        else "None was seen in what was read.")
     gaps = [f"- {code(u['app'])} in {code(u['cluster'])} names the role {code(u['role'])}, but {u['why']}."
             for u in found["unconfirmed"][:20]]
     gaps += [f"- {plain}" for plain in found["not_understood"]]
@@ -1333,8 +1356,9 @@ def break_in_signs(data):
     """Signs, most dangerous first. kind: 0 stolen credentials, 1 other finding, 2 logging turned off."""
     signs = []
 
-    def add(kind, text, first, last, who="", label=""):
+    def add(kind, text, first, last, who="", label="", sources=()):
         signs.append({"kind": kind, "text": text, "first": first, "last": last, "who": who,
+                      "from": sorted({a for a in sources if a}),
                       "label": label or role_name(who)})
 
     for region, entry in data["guardduty"].items():
@@ -1343,7 +1367,8 @@ def break_in_signs(data):
                 stolen = "CredentialExfiltration" in f["type"] or ":IAMUser/" in f["type"]
                 who = f"arn:aws:iam::{data['account']}:user/{f['user']}" if f["user"] else ""
                 add(0 if stolen else 1, f"GuardDuty finding {code(f['type'])} on {code(f['resource'])} "
-                    f"in {region}, updated {code(f['updated'])}", f["updated"], f["updated"], who, f["resource"])
+                    f"in {region}, updated {code(f['updated'])}", f.get("first") or f["updated"], f["updated"], who,
+                    f["resource"], f.get("from", []))
     # Stolen keys are often tried against AI models region by region.
     refused = [e for e in data["events"] if e["event"] in BEDROCK_EVENTS and "AccessDenied" in e["error"]]
     for who in sorted({e["who"] for e in refused}):
@@ -1353,7 +1378,7 @@ def break_in_signs(data):
             times = sorted(e["time"] for e in found)
             add(0, f"{code(who)} tried to use AI models (Bedrock) in {len(regions)} regions and was "
                 f"refused, from {names(sorted({e['from'] for e in found}), 3)}, last at {code(times[-1])}",
-                times[0], times[-1], who)
+                times[0], times[-1], who, sources=[e["from"] for e in found])
     for (event, who, source), found in grouped(
             e for e in data["events"] if e["event"] in LOGGING_EVENTS and not e["error"]):
         times = sorted(e["time"] for e in found)
@@ -1361,7 +1386,7 @@ def break_in_signs(data):
         where = regions[0] if len(regions) == 1 else f"{len(regions)} regions"
         add(2, f"{code(event)} by {code(who)} from {code(source)} in {where}, "
             + (f"at {code(times[0])}" if len(times) == 1 else f"{len(times)} times, last at {code(times[-1])}"),
-            times[0], times[-1], who)
+            times[0], times[-1], who, sources=[source])
     return sorted(signs, key=lambda s: s["kind"])
 
 
@@ -1544,6 +1569,7 @@ def render(data):
                   f"{max(age, 0)} day(s) before this check. These can also come from your own team, "
                   "so check each one.", ""]
         lines += [f"- {s['text']}" for s in data["signs"]]
+        lines += ["", dashboard.breakin(data, dashboard.sign_age(data))["text"]]
         lines += ["", f"If you cannot explain them, follow [If you find something]({GUIDE}#if-you-find-something). "
                   "This script changed nothing.", ""]
     lines += [f"Account {code(data['account'])}, checked as {code(data['identity'])} on {data['time']}.",
@@ -1739,7 +1765,7 @@ def render(data):
     return "\n".join(lines)
 
 
-def scan(aws, who, regions, iam, bucket, kubeconfig=None):
+def scan(aws, who, regions, iam, bucket, kubeconfig=()):
     now = datetime.datetime.now(datetime.timezone.utc)
     print("Reading servers, load balancers and EKS...", file=sys.stderr)
     instances, pod_roles, clusters, entries, places = read_compute(aws, regions)
@@ -1764,9 +1790,14 @@ def scan(aws, who, regions, iam, bucket, kubeconfig=None):
     data["public_services"] = entries
     data["kubernetes"] = {"read": False}
     if kubeconfig:
-        found = read_kubernetes(aws, kubeconfig, places)
+        found = [c for c in read_kubernetes(aws, kubeconfig, places) if len(c["not_read"]) < len(kube.ALLOWED)]
         rows = dashboard.role_rows(data)
         data["kubernetes"] = kube.join(found, entries, instances, pod_roles, iam, who["Account"], rows, clean)
+        # A cluster that was not read must be named wherever the report says what it did not find.
+        read = {(c["region"], c["cluster"]) for c in found}
+        data["kubernetes"]["unread"] = [{"cluster": clean(name), "region": region}
+                                        for region, name in places if (region, name) not in read]
+        data["kubernetes"]["list_incomplete"] = any(x["what"] == "eks list-clusters" for x in aws.not_checked)
     # Addresses were only needed to join.
     for item in entries + instances:
         item.pop("dns", None)
@@ -1799,8 +1830,9 @@ def main(argv=None):
     parser.add_argument("--regions", help="comma-separated regions (default: all enabled)")
     parser.add_argument("--state-bucket", help="name of the S3 bucket that holds Terraform state")
     parser.add_argument("--out", default="blast-radius-report", help="folder for report.html, report.md and report.json")
-    parser.add_argument("--kubeconfig", help="a separate kubeconfig file; also read services, ingresses, pods and "
-                        "service accounts of this account's EKS clusters in it")
+    parser.add_argument("--kubeconfig", action="append", default=[], help="a separate kubeconfig file; also read "
+                        "services, ingresses, pods and service accounts of this account's EKS clusters in it. "
+                        "Repeat for more files")
     parser.add_argument("--preflight", action="store_true", help="only show the start screen, scan nothing")
     parser.add_argument("--confirm-account", help="account ID you have checked, to scan without a prompt")
     args = parser.parse_args(argv)
@@ -1811,19 +1843,17 @@ def main(argv=None):
     if args.state_bucket and not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", args.state_bucket):
         parser.error("--state-bucket takes a bucket name only, without s3:// or a path")
 
-    kubeconfig = None
-    if args.kubeconfig:
-        if os.path.realpath(args.kubeconfig) == os.path.realpath(os.path.expanduser("~/.kube/config")):
+    for path in args.kubeconfig:
+        if os.path.realpath(path) == os.path.realpath(os.path.expanduser("~/.kube/config")):
             parser.error("--kubeconfig takes a separate file, not ~/.kube/config, so only the clusters you mean are read")
-        if not os.path.isfile(args.kubeconfig):
-            parser.error(f"no such kubeconfig file: {args.kubeconfig}")
-        kubeconfig = (args.kubeconfig, kube.contexts(args.kubeconfig))
+        if not os.path.isfile(path):
+            parser.error(f"no such kubeconfig file: {path}")
+    kubeconfig = [(path, context, server) for path in args.kubeconfig for context, server in kube.contexts(path)]
 
     aws = Aws(args.profile)
     who, regions = preflight(aws, wanted)
     show_preflight(who, regions)
-    if kubeconfig:
-        show_kubernetes(aws, kubeconfig, regions)
+    show_kubernetes(aws, kubeconfig, regions)
     if args.preflight:
         return 0
     confirmed = args.confirm_account

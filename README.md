@@ -31,6 +31,10 @@ Without this, the report cannot say which pods (running apps) sit behind a publi
 - roles that kube2iam or kiam give to pods through the `iam.amazonaws.com/role` annotation
 - public load balancers with no pods behind them, which you can check and remove
 
+A likely path is the first thing on the dashboard, with the app and the role named.
+
+An account can have many clusters. Repeat `--kubeconfig` for more files, and one file may hold many contexts. Each context is matched to its cluster by the API address. The start screen lists every EKS cluster: will be read, refused, not reached or no kubeconfig. The report names the clusters that were not read, and never says no path was found for them.
+
 Make a separate file for this. Your own `~/.kube/config` is refused and nothing is written to it:
 
 ```bash
@@ -38,13 +42,15 @@ aws eks update-kubeconfig --name CLUSTER --region REGION --profile NAME --kubeco
 python3 skills/aws-blast-radius/scripts/scan.py --profile NAME --kubeconfig ./scan-kubeconfig
 ```
 
-It needs `kubectl`, and an identity the cluster lets list these four things. Before the scan, the start screen shows each cluster, whether access works, and a warning if the kubeconfig can also change things (asked with `kubectl auth can-i`). The only reads are `kubectl get` of `services`, `ingresses`, `pods` and `serviceaccounts`, in all namespaces. It never reads secrets or config maps. The answers can contain environment values and annotations; the script keeps only names, pod labels, service selectors, load balancer addresses, node names, the host network setting, the roles named on pods and service accounts, and three kube2iam or kiam settings, and saves no environment values. It only reads a cluster whose API address matches an EKS cluster of the scanned account. It grants no access and changes nothing.
+It needs `kubectl`, and an identity the cluster lets list these four things. Before the scan, the start screen shows whether access works for each cluster, and a warning if the kubeconfig can also change things (asked with `kubectl auth can-i`). The only reads are `kubectl get` of `services`, `ingresses`, `pods` and `serviceaccounts`, in all namespaces. It never reads secrets or config maps. The answers can contain environment values and annotations; the script keeps only names, pod labels, service selectors, load balancer addresses, node names, the host network setting, the roles named on pods and service accounts, and three kube2iam or kiam settings, and saves no environment values. It only reads a cluster whose API address matches an EKS cluster of the scanned account. It grants no access and changes nothing.
 
 Joins are exact: a load balancer is matched by the address Kubernetes reports on a service or ingress, a server by the pod's node name. Nothing is matched by look-alike names.
 
 It checks one account. At the top it says if no EC2 servers or EKS clusters were found, and names the other accounts in your AWS organisation that were not checked, if your identity may list them.
 
-The report says "this may be a break-in" at the top for a high severity GuardDuty finding, for logging or GuardDuty being turned off, or for one identity being refused AI model calls in three or more regions. Each can have an innocent reason, and a break-in can happen without any of them. The dashboard shows this in red. It shows one quiet line only when every access key behind the signs is inactive or deleted, and nothing new was seen: no new or changed users, keys, sign-in passwords, roles or policies in 90 days of CloudTrail, and nothing created by the identities behind the signs around that time. On a busy account, your own team's changes will often keep it red.
+The report says "this may be a break-in" at the top for a high severity GuardDuty finding, for logging or GuardDuty being turned off, or for one identity being refused AI model calls in three or more regions. Each can have an innocent reason, and a break-in can happen without any of them. The dashboard shows this in red, with the date it counts changes from. That date is 7 days before the earliest sign, worked out on every run. Anything created or changed from then on counts, and so does anything a flagged identity or a flagged address created or changed at any time in the 90 days searched. Older changes by others are only listed in Activity. It shows one quiet line only when every access key behind the signs is inactive or deleted, nothing counted was found, and the search finished. An attacker may have been in earlier than the first sign, so check the older changes too.
+
+The search covers new or changed users, keys, sign-in passwords, roles and policies by anyone. Other things a flagged identity created or changed are seen only from a day before its first sign to a day after its last.
 
 For each identity behind such a sign, it also lists what else that identity did around the same time (what worked, then what was refused) and whether its access keys are still active.
 
@@ -73,7 +79,7 @@ cd aws-blast-radius
 python3 skills/aws-blast-radius/scripts/scan.py --profile NAME --state-bucket BUCKET
 ```
 
-It shows the account ID, identity and regions (and with `--kubeconfig`, the clusters), then asks you to type the account ID before it scans. Leave out `--state-bucket` if you do not have one.
+It shows the account ID, identity and regions and the EKS clusters, then asks you to type the account ID before it scans. Leave out `--state-bucket` if you do not have one.
 
 ## Run it with Claude Code or Codex
 

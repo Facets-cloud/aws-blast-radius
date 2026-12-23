@@ -216,7 +216,7 @@ def test_dashboard_shows_the_likely_paths(tmp_path):
     assert reach.count('class="node-row"') == 2
     exposed = next(a for a in dashboard.page_data(r.json, "guide")["actions"] if a["id"] == "exposed")
     said = " ".join(exposed["more"])
-    assert "Likely path to harm for 3 apps" in said and "AWS does not show" not in said
+    assert "2 more apps have a likely path" in said and "AWS does not show" not in said
 
 
 # ---------------------------------------------------------------- kube2iam: roles named by a pod annotation

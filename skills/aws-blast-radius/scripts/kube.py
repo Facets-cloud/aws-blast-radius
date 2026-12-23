@@ -165,31 +165,35 @@ def role_tool(spec):
     return {}
 
 
-def read(path, context_list, eks, miss):
-    """Each context whose API address is one of this account's clusters.
+def read(context_list, eks, miss):
+    """Each of this account's clusters that has a context. context_list: [(kubeconfig, context, API address)].
 
+    A cluster with several contexts is read with the first one that works, list by list.
     eks: {API address: {"cluster", "region", "issuer"}}. miss(what, region, why) records what was not read.
     """
-    found = []
-    for context, server in context_list:
-        cluster = eks.get(address(server))
-        if not cluster:
+    ways = {}
+    for path, context, server in context_list:
+        if address(server) not in eks:
             miss(f"kubernetes context {context}", "all",
                  "its API address is not an EKS cluster found in this account and these regions, so it was not read")
             continue
-        if any(c["cluster"] == cluster["cluster"] and c["region"] == cluster["region"] for c in found):
+        ways.setdefault(address(server), []).append((path, context))
+    found = []
+    for server, cluster in eks.items():
+        if server not in ways:
+            miss(f"kubernetes in cluster {cluster['cluster']}", cluster["region"], "no context for it in the kubeconfig")
             continue
         cluster = dict(cluster, not_read=[])
         for resource in ALLOWED:
-            items, reason = get(path, context, resource)
+            for path, context in ways[server]:
+                items, reason = get(path, context, resource)
+                if items is not None:
+                    break
             if items is None:
                 cluster["not_read"].append(resource)
                 miss(f"kubernetes {resource} in {cluster['cluster']}", cluster["region"], reason)
             cluster[resource] = [kept for kept in (keep(resource, i) for i in items or []) if kept]
         found.append(cluster)
-    for cluster in eks.values():
-        if not any(c["cluster"] == cluster["cluster"] and c["region"] == cluster["region"] for c in found):
-            miss(f"kubernetes in cluster {cluster['cluster']}", cluster["region"], "no context for it in the kubeconfig")
     return found
 
 
@@ -297,7 +301,6 @@ def reached(cluster, balancer):
 def join(clusters, balancers, instances, pod_roles, iam, account, rows, clean):
     """Public load balancer to pods to service account to role. rows are the flagged roles."""
     harm = {r["name"]: r for r in rows if dashboard.harmful(r)}
-    servers = {i["private_dns"]: i for i in instances if i["private_dns"]}
     by_profile = {p: name for name, r in (iam or {}).get("roles", {}).items() for p in r["instance_profiles"]}
     behind, node_pods, unsure, matched, unmatched_nodes, empty = {}, {}, [], set(), {}, set()
 
@@ -324,14 +327,22 @@ def join(clusters, balancers, instances, pod_roles, iam, account, rows, clean):
                else "its trust rules do not let the server's role take it")
         return "", None, (name, why)
 
+    names_ = [c["cluster"] for c in clusters]
     for cluster in clusters:
+        # Two regions can each have a cluster of the same name.
+        here = cluster["cluster"]
+        if names_.count(here) > 1:
+            here = f"{here} ({cluster['region']})"
+        # Two clusters can use the same node addresses, so look only at this cluster's own servers.
+        mine = [i for i in instances if i["region"] == cluster["region"] and i["cluster"] in ("", cluster["cluster"])]
+        servers = {i["private_dns"]: i for i in sorted(mine, key=lambda i: bool(i["cluster"])) if i["private_dns"]}
         roles, not_confirmed = account_roles(cluster, iam, account, pod_roles)
-        unsure += not_confirmed
+        unsure += [dict(u, cluster=here) for u in not_confirmed]
         tool = next((p for p in cluster["pods"] if p.get("tool")), None)
         if tool and tool["tool"] == "kube2iam" and not tool["intercepts"]:
-            not_understood.append(f"{cluster['cluster']}: kube2iam does not set up the network rules itself, "
+            not_understood.append(f"{here}: kube2iam does not set up the network rules itself, "
                                   "so which pods it covers is not known.")
-        nodes = sorted({by_profile.get(i["profile"], i["profile"]) for i in instances
+        nodes = sorted({by_profile.get(i["profile"], i["profile"]) for i in mine
                         if i["cluster"] == cluster["cluster"] and i["profile"]})
         on_node = []  # one entry per pod: (its way to the node's role) or None
         given = []    # one entry per pod: the role kube2iam or kiam gives it, or ''
@@ -341,12 +352,12 @@ def join(clusters, balancers, instances, pod_roles, iam, account, rows, clean):
             node = by_profile.get(server["profile"], server["profile"]) if server else ""
             app = f"{pod['namespace']}/{pod['account']}"
             if not server:
-                unmatched_nodes.setdefault(cluster["cluster"], set()).add(pod["node"])
+                unmatched_nodes.setdefault(here, set()).add(pod["node"])
             # A pod on the host network is not intercepted: it reaches the metadata service directly.
             if tool and not pod["host_network"]:
                 role_given, way, doubt = by_tool(pod, tool, node, nodes)
                 if doubt:
-                    entry = {"cluster": cluster["cluster"], "app": app, "role": doubt[0], "why": doubt[1]}
+                    entry = {"cluster": here, "app": app, "role": doubt[0], "why": doubt[1]}
                     if entry not in unsure:
                         unsure.append(entry)
                 # Without its own network rules, the server's metadata settings still count.
@@ -357,12 +368,12 @@ def join(clusters, balancers, instances, pod_roles, iam, account, rows, clean):
                 why = node_way(pod, server)
                 way = (node, why) if why else None
             if not tool and pod["named_role"]:
-                text = (f"{cluster['cluster']}: some pods name a role ({TOOL_NOTE}), but the tool that "
+                text = (f"{here}: some pods name a role ({TOOL_NOTE}), but the tool that "
                         "gives it was not found.")
                 if text not in not_understood:
                     not_understood.append(text)
             if way:
-                key = (cluster["cluster"], app, *way)
+                key = (here, app, *way)
                 node_pods[key] = node_pods.get(key, 0) + 1
             on_node.append(way)
             given.append(role_given)
@@ -382,7 +393,7 @@ def join(clusters, balancers, instances, pod_roles, iam, account, rows, clean):
                             or any(pod["labels"].get(k) != v for k, v in selector.items()):
                         continue
                     label = balancer["service"] or balancer["name"]
-                    entry = behind.setdefault((label, cluster["cluster"], namespace, pod["account"]),
+                    entry = behind.setdefault((label, here, namespace, pod["account"]),
                                               {"through": [], "pods": set(), "roles": [], "node": []})
                     matched.add(balancer["name"])
                     entry["pods"].add(number)

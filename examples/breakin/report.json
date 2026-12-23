@@ -15,6 +15,8 @@
       "status": "on",
       "findings": [
         {
+          "first": "2026-12-20T02:00:00Z",
+          "from": [],
           "user": "",
           "type": "UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration.OutsideAWS",
           "severity": 8,
@@ -160,13 +162,15 @@
         "secrets": "can read secrets",
         "files": "can read any file in any storage bucket (S3)",
         "any_resource": "can change any item of some kinds, not only its own (`*` as the resource)",
-        "shared": "is shared by 3 apps"
+        "shared": "is shared by 5 apps"
       },
       "limited": {},
       "notes": [],
       "apps": [
+        "analytics/shop/cart",
         "image-resizer",
         "report-job",
+        "sandbox/shop/cart",
         "shop/shop/cart"
       ],
       "grants": [
@@ -253,6 +257,75 @@
       "last_used": {}
     },
     {
+      "role": "billing-worker",
+      "risks": {
+        "wildcard": "can do anything in these AWS services: `dynamodb:*`",
+        "passrole": "can hand its roles to AWS services (`iam:PassRole`)",
+        "any_resource": "can change any item of some kinds, not only its own (`*` as the resource)"
+      },
+      "limited": {},
+      "notes": [],
+      "apps": [
+        "billing/worker"
+      ],
+      "grants": [
+        {
+          "right": "wildcard",
+          "policy": "inline",
+          "actions": [
+            "dynamodb:*"
+          ],
+          "resources": [
+            "arn:aws:dynamodb:us-east-1:111122223333:table/billing"
+          ],
+          "more_resources": 0,
+          "except_listed": false,
+          "conditions": []
+        },
+        {
+          "right": "passrole",
+          "policy": "inline",
+          "actions": [
+            "iam:PassRole"
+          ],
+          "resources": [
+            "*"
+          ],
+          "more_resources": 0,
+          "except_listed": false,
+          "conditions": []
+        },
+        {
+          "right": "any_resource",
+          "policy": "inline",
+          "actions": [
+            "iam:PassRole"
+          ],
+          "resources": [
+            "*"
+          ],
+          "more_resources": 0,
+          "except_listed": false,
+          "conditions": []
+        }
+      ],
+      "trusted_by": [
+        {
+          "who": "arn:aws:iam::111122223333:oidc-provider/oidc.eks.example",
+          "conditions": [
+            "web sign-in subject must be system:serviceaccount:billing:worker"
+          ]
+        }
+      ],
+      "boundary": false,
+      "internet_facing": false,
+      "public_instances": [],
+      "exposure": "",
+      "node_role": false,
+      "used_by_app": true,
+      "last_used": {}
+    },
+    {
       "role": "eks-node",
       "risks": {
         "secrets": "can read secrets"
@@ -290,24 +363,24 @@
       "last_used": {}
     },
     {
-      "role": "billing-worker",
+      "role": "report-exporter",
       "risks": {
-        "wildcard": "can do anything in these AWS services: `dynamodb:*`"
+        "secrets": "can read secrets"
       },
       "limited": {},
       "notes": [],
       "apps": [
-        "billing/worker"
+        "analytics/exporter"
       ],
       "grants": [
         {
-          "right": "wildcard",
+          "right": "secrets",
           "policy": "inline",
           "actions": [
-            "dynamodb:*"
+            "secretsmanager:GetSecretValue"
           ],
           "resources": [
-            "arn:aws:dynamodb:us-east-1:111122223333:table/billing"
+            "*"
           ],
           "more_resources": 0,
           "except_listed": false,
@@ -318,7 +391,7 @@
         {
           "who": "arn:aws:iam::111122223333:oidc-provider/oidc.eks.example",
           "conditions": [
-            "web sign-in subject must be system:serviceaccount:billing:worker"
+            "web sign-in subject must be system:serviceaccount:analytics:exporter"
           ]
         }
       ],
@@ -436,6 +509,28 @@
     {
       "role": "image-resizer",
       "how": "EKS Pod Identity",
+      "region": "eu-west-1",
+      "app": "analytics/shop/cart"
+    },
+    {
+      "role": "eks-node",
+      "how": "EKS node role",
+      "app": "analytics/general"
+    },
+    {
+      "role": "image-resizer",
+      "how": "EKS Pod Identity",
+      "region": "eu-west-1",
+      "app": "sandbox/shop/cart"
+    },
+    {
+      "role": "eks-node",
+      "how": "EKS node role",
+      "app": "sandbox/general"
+    },
+    {
+      "role": "image-resizer",
+      "how": "EKS Pod Identity",
       "region": "us-east-1",
       "app": "shop/shop/cart"
     },
@@ -446,6 +541,8 @@
     }
   ],
   "clusters": [
+    "analytics",
+    "sandbox",
     "shop"
   ],
   "other_accounts": [],
@@ -453,9 +550,120 @@
     "Only account 111122223333 was checked.",
     "AWS listed no other account in your organisation."
   ],
-  "public_services": [],
+  "public_services": [
+    {
+      "name": "reports",
+      "type": "network",
+      "region": "eu-west-1",
+      "ports": [],
+      "service": "analytics/reports",
+      "kind": "Kubernetes service",
+      "cluster": "",
+      "instances": []
+    },
+    {
+      "name": "shop-web",
+      "type": "application",
+      "region": "us-east-1",
+      "ports": [],
+      "service": "shop/web",
+      "kind": "Kubernetes ingress",
+      "cluster": "",
+      "instances": []
+    }
+  ],
   "kubernetes": {
-    "read": false
+    "read": true,
+    "not_understood": [
+      "Some pods run on servers that could not be matched."
+    ],
+    "empty": [],
+    "clusters": [
+      {
+        "cluster": "analytics",
+        "region": "eu-west-1",
+        "pods": 1,
+        "not_read": []
+      },
+      {
+        "cluster": "shop",
+        "region": "us-east-1",
+        "pods": 1,
+        "not_read": []
+      }
+    ],
+    "services": [
+      {
+        "balancer": "analytics/reports",
+        "through": [
+          "service analytics/reports"
+        ],
+        "cluster": "analytics",
+        "app": "analytics/exporter",
+        "pods": 1,
+        "roles": [
+          {
+            "role": "report-exporter",
+            "how": "IRSA"
+          }
+        ]
+      },
+      {
+        "balancer": "shop/web",
+        "through": [
+          "ingress billing/web to service billing/web"
+        ],
+        "cluster": "shop",
+        "app": "billing/worker",
+        "pods": 1,
+        "roles": [
+          {
+            "role": "billing-worker",
+            "how": "IRSA"
+          }
+        ]
+      }
+    ],
+    "paths": [
+      {
+        "balancer": "shop/web",
+        "through": [
+          "ingress billing/web to service billing/web"
+        ],
+        "cluster": "shop",
+        "app": "billing/worker",
+        "pods": 1,
+        "role": "billing-worker",
+        "how": "IRSA",
+        "harm": "hand roles to services"
+      },
+      {
+        "balancer": "analytics/reports",
+        "through": [
+          "service analytics/reports"
+        ],
+        "cluster": "analytics",
+        "app": "analytics/exporter",
+        "pods": 1,
+        "role": "report-exporter",
+        "how": "IRSA",
+        "harm": "read secrets"
+      }
+    ],
+    "node_role_pods": [],
+    "unconfirmed": [],
+    "unmatched": [],
+    "unmatched_nodes": {
+      "analytics": 1,
+      "shop": 1
+    },
+    "unread": [
+      {
+        "cluster": "sandbox",
+        "region": "eu-west-1"
+      }
+    ],
+    "list_incomplete": false
   },
   "seen": {
     "days": 7,
@@ -467,6 +675,24 @@
     "service_accounts": []
   },
   "workloads": [
+    {
+      "app": "analytics/shop/cart",
+      "type": "Service account (Pod Identity)",
+      "role": "image-resizer",
+      "exposed": "Not known",
+      "seen": "",
+      "images": [],
+      "role_last_used": {}
+    },
+    {
+      "app": "sandbox/shop/cart",
+      "type": "Service account (Pod Identity)",
+      "role": "image-resizer",
+      "exposed": "Not known",
+      "seen": "",
+      "images": [],
+      "role_last_used": {}
+    },
     {
       "app": "shop/shop/cart",
       "type": "Service account (Pod Identity)",
@@ -480,7 +706,16 @@
       "app": "billing/worker",
       "type": "Service account (IRSA)",
       "role": "billing-worker",
-      "exposed": "Not known",
+      "exposed": "Behind public load balancer shop/web in cluster shop",
+      "seen": "",
+      "images": [],
+      "role_last_used": {}
+    },
+    {
+      "app": "analytics/exporter",
+      "type": "Service account (IRSA)",
+      "role": "report-exporter",
+      "exposed": "Behind public load balancer analytics/reports in cluster analytics",
       "seen": "",
       "images": [],
       "role_last_used": {}
@@ -511,6 +746,22 @@
       "seen": "",
       "images": [],
       "role_last_used": {}
+    },
+    {
+      "app": "analytics/reports",
+      "type": "Kubernetes service",
+      "role": "",
+      "exposed": "Reachable through public network load balancer reports, port not read",
+      "seen": "",
+      "images": []
+    },
+    {
+      "app": "shop/web",
+      "type": "Kubernetes ingress",
+      "role": "",
+      "exposed": "Reachable through public application load balancer shop-web, port not read",
+      "seen": "",
+      "images": []
     }
   ],
   "admin_users": [],
@@ -550,6 +801,7 @@
       "first": "2026-12-20T02:00:00Z",
       "last": "2026-12-20T02:00:00Z",
       "who": "",
+      "from": [],
       "label": "image-resizer"
     },
     {
@@ -558,6 +810,9 @@
       "first": "2026-12-20T02:20:00Z",
       "last": "2026-12-20T02:20:00Z",
       "who": "arn:aws:iam::111122223333:user/ci-uploader",
+      "from": [
+        "192.0.2.66"
+      ],
       "label": "ci-uploader"
     }
   ],
@@ -651,6 +906,14 @@
       "filter": ""
     },
     {
+      "title": "Close the path from the internet to billing/worker: `analytics/reports`, `shop/web`, `analytics/shop/cart`, `sandbox/shop/cart`, `shop/shop/cart`, `billing/worker` and 3 more",
+      "why": "billing/worker in cluster shop is behind a public load balancer. Its role billing-worker has harmful access: hand roles to services. 1 more app has a likely path. Likely, not proven: nobody tried to break in. 1 of 3 clusters was not read (sandbox). A path may be there. Attack: Someone breaks into an open app and uses its role.",
+      "step": "Step 2, then Step 4",
+      "count": 11,
+      "tab": "exposed",
+      "filter": ""
+    },
+    {
       "title": "Turn the activity log back on: `org-trail`",
       "why": "1 log (CloudTrail) not recording. Attack: An attacker turns the log off so you cannot see what they did.",
       "step": "Step 1",
@@ -665,14 +928,6 @@
       "count": 1,
       "tab": "full",
       "filter": ""
-    },
-    {
-      "title": "Protect what is open to the internet: `shop/shop/cart`, `billing/worker`, `image-resizer`, `report-job`",
-      "why": "1 server open to the internet with a role that can do harm. Also 2 apps with a role that can do harm: cart, worker. This check did not see if they are open. Attack: Someone breaks into an open app and uses its role.",
-      "step": "Step 2, then Step 4",
-      "count": 4,
-      "tab": "exposed",
-      "filter": ""
     }
   ],
   "not_checked": [
@@ -680,6 +935,11 @@
       "what": "whole region",
       "region": "ap-east-1",
       "why": "region is not enabled for this account"
+    },
+    {
+      "what": "kubernetes in cluster sandbox",
+      "region": "eu-west-1",
+      "why": "no context for it in the kubeconfig"
     },
     {
       "what": "limit",
@@ -719,22 +979,22 @@
     {
       "what": "limit",
       "region": "all",
-      "why": "Which pods (running apps) sit behind a load balancer or service."
-    },
-    {
-      "what": "limit",
-      "region": "all",
-      "why": "Anything inside Kubernetes, apart from which app uses which AWS role."
-    },
-    {
-      "what": "limit",
-      "region": "all",
       "why": "Which users, roles and keys are unused."
     },
     {
       "what": "limit",
       "region": "all",
       "why": "Server start-up scripts, function settings, secret values and file contents. These are never read."
+    },
+    {
+      "what": "limit",
+      "region": "all",
+      "why": "Network policies, service mesh rules and other gateway objects inside Kubernetes. Only services, ingresses, pods and service accounts were read."
+    },
+    {
+      "what": "limit",
+      "region": "all",
+      "why": "Whether an app behind a load balancer can actually be broken into."
     }
   ]
 }

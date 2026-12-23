@@ -19,15 +19,15 @@ description: Read-only check of one AWS account for blast radius risks. It looks
 ## Steps
 
 1. Ask which AWS CLI profile to use (or use the one they named) and, if they use Terraform, the name of the state bucket.
-2. If the user wants to look inside Kubernetes too, get the kubeconfig file first (see "Optional" under step 4). Then run the preflight, the start screen. It shows the account, the identity and the regions, and scans nothing:
+2. If the user wants to look inside Kubernetes too, get the kubeconfig file first (see "Optional" under step 4). Then run the preflight, the start screen. It shows the account, the identity, the regions and every EKS cluster, and scans nothing:
 
    ```bash
    python3 <skill folder>/scripts/scan.py --preflight --profile NAME
    ```
 
-   With `--kubeconfig FILE` it also shows each cluster by name, what will and will not be read, whether access is refused or the cluster cannot be reached, and a warning if the kubeconfig can do more than read. For that it lists the EKS clusters and asks the cluster with `kubectl auth can-i`.
+   Each cluster is marked: will be read, refused, not reached, or no kubeconfig. Repeat `--kubeconfig FILE` for more files; one file may hold many contexts. With a kubeconfig it also says what will and will not be read, and warns if the kubeconfig can do more than read (asked with `kubectl auth can-i`).
 
-3. Show the user the whole start screen: account ID, identity, regions, the Kubernetes lines and every warning. Ask them to say yes, then stop and wait. Do not confirm for them. If access was refused or a cluster was not reached, say so now and ask if they want to fix it first.
+3. Show the user the whole start screen: account ID, identity, regions, every cluster line and every warning. Ask them to say yes, then stop and wait. Do not confirm for them. If a cluster was refused, not reached or has no kubeconfig, say so now and ask if they want to fix it first.
 4. After they say yes:
 
    ```bash
@@ -40,13 +40,13 @@ description: Read-only check of one AWS account for blast radius risks. It looks
 
    Leave out `--state-bucket` if there is none. `--regions us-east-1,eu-west-1` limits the regions. A scan of all regions can take several minutes.
 
-   Optional, only if the user asks to look inside Kubernetes (which pods are behind a public load balancer, and which roles they use). It needs `kubectl` and a separate kubeconfig file. Ask for one, or with their yes make it:
+   Optional, only if the user asks to look inside Kubernetes (which pods are behind a public load balancer, and which roles they use). It needs `kubectl` and a separate kubeconfig file. Ask for one, or with their yes make it, once for each cluster they want read (the same file can hold several):
 
    ```bash
    aws eks update-kubeconfig --name CLUSTER --region REGION --profile NAME --kubeconfig blast-radius-kubeconfig
    ```
 
-   Then add `--kubeconfig blast-radius-kubeconfig` to the preflight and the scan command. The script then asks `kubectl auth can-i` what the file allows, and runs `kubectl get` for services, ingresses, pods and service accounts in all namespaces, and nothing else: no secrets or config maps. Environment values are not saved. It also follows the roles that kube2iam or kiam give to pods (the `iam.amazonaws.com/role` annotation). If the report says something was not understood, never say there is no likely path. If you summarise the result, call the paths "likely": open does not mean breakable. Without this option, say that the report does not know which pods sit behind a service.
+   Then add `--kubeconfig blast-radius-kubeconfig` to the preflight and the scan command (repeat the option for each separate file). The script then asks `kubectl auth can-i` what the file allows, and runs `kubectl get` for services, ingresses, pods and service accounts in all namespaces, and nothing else: no secrets or config maps. Environment values are not saved. It also follows the roles that kube2iam or kiam give to pods (the `iam.amazonaws.com/role` annotation). If the report says something was not understood, never say there is no likely path. If you summarise the result, call the paths "likely": open does not mean breakable. Name the clusters that were not read, and never treat them as safe. Without this option, say that the report does not know which pods sit behind a service.
 
 5. After every run, open the dashboard for the user. Always do this, without being asked:
 
@@ -59,7 +59,7 @@ description: Read-only check of one AWS account for blast radius risks. It looks
    Use the folder you gave to `--out`. If you cannot open a browser (a remote or headless machine, or the command fails), give the user the full path to `report.html`.
 
 6. Then read `blast-radius-report/report.md` and reply with a short summary, in this order:
-   1. If it says this may be a break-in: say that first, with the dates, and list the signs. For each flagged identity say what worked before what was refused, and whether its keys are active, inactive or deleted. Point to "If you find something" in the guide. Change nothing.
+   1. If there is a likely path from the internet, say it first, naming the app, the cluster and the role. If it says this may be a break-in, say that before anything else, with the dates, the date changes are counted from and the counts, say the attacker may have been in earlier than the first sign, and list the signs. For each flagged identity say what worked before what was refused, and whether its keys are active, inactive or deleted. Point to "If you find something" in the guide. Change nothing.
    2. The five things to fix first, with why and the guide step.
    3. Which account was checked, the other accounts that were not, and whether no servers or EKS clusters were found (the lines near the top of the report).
    4. What could not be checked, including every missing permission or region. Group them; the full list is in the dashboard.

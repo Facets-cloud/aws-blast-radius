@@ -1,0 +1,158 @@
+{
+ "contexts": {
+  "shop": "https://AAA.gr7.us-east-1.eks.amazonaws.com",
+  "analytics": "https://BBB.gr7.eu-west-1.eks.amazonaws.com"
+ },
+ "shop services": {
+  "items": [
+   {
+    "metadata": {
+     "name": "web",
+     "namespace": "billing"
+    },
+    "spec": {
+     "selector": {
+      "app": "web"
+     }
+    },
+    "status": {
+     "loadBalancer": {
+      "ingress": []
+     }
+    }
+   }
+  ]
+ },
+ "shop ingresses": {
+  "items": [
+   {
+    "metadata": {
+     "name": "web",
+     "namespace": "billing"
+    },
+    "spec": {
+     "rules": [
+      {
+       "http": {
+        "paths": [
+         {
+          "backend": {
+           "service": {
+            "name": "web"
+           }
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "status": {
+     "loadBalancer": {
+      "ingress": [
+       {
+        "hostname": "k8s-shop-web-1.us-east-1.elb.amazonaws.com"
+       }
+      ]
+     }
+    }
+   }
+  ]
+ },
+ "shop pods": {
+  "items": [
+   {
+    "metadata": {
+     "name": "web-1",
+     "namespace": "billing",
+     "labels": {
+      "app": "web"
+     }
+    },
+    "status": {
+     "phase": "Running"
+    },
+    "spec": {
+     "serviceAccountName": "worker",
+     "nodeName": "ip-10-0-0-9.internal",
+     "containers": [
+      {}
+     ]
+    }
+   }
+  ]
+ },
+ "shop serviceaccounts": {
+  "items": [
+   {
+    "metadata": {
+     "name": "worker",
+     "namespace": "billing",
+     "annotations": {
+      "eks.amazonaws.com/role-arn": "arn:aws:iam::111122223333:role/billing-worker"
+     }
+    }
+   }
+  ]
+ },
+ "analytics services": {
+  "items": [
+   {
+    "metadata": {
+     "name": "reports",
+     "namespace": "analytics"
+    },
+    "spec": {
+     "selector": {
+      "app": "reports"
+     }
+    },
+    "status": {
+     "loadBalancer": {
+      "ingress": [
+       {
+        "hostname": "k8s-reports-2.eu-west-1.elb.amazonaws.com"
+       }
+      ]
+     }
+    }
+   }
+  ]
+ },
+ "analytics pods": {
+  "items": [
+   {
+    "metadata": {
+     "name": "reports-1",
+     "namespace": "analytics",
+     "labels": {
+      "app": "reports"
+     }
+    },
+    "status": {
+     "phase": "Running"
+    },
+    "spec": {
+     "serviceAccountName": "exporter",
+     "nodeName": "ip-10-0-0-9.internal",
+     "containers": [
+      {}
+     ]
+    }
+   }
+  ]
+ },
+ "analytics serviceaccounts": {
+  "items": [
+   {
+    "metadata": {
+     "name": "exporter",
+     "namespace": "analytics",
+     "annotations": {
+      "eks.amazonaws.com/role-arn": "arn:aws:iam::111122223333:role/report-exporter"
+     }
+    }
+   }
+  ]
+ }
+}

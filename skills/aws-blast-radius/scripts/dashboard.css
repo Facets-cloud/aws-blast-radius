@@ -52,6 +52,12 @@ header { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: baseline; j
 .actions .rank { font: 600 13px var(--mono); color: var(--accent); }
 .actions .why { min-width: 0; overflow-wrap: anywhere; line-height: 1.4; }
 .attack, .line { display: block; }
+/* A laptop screen (1440 by 900) holds every action on the first tab. */
+@media (min-width: 900px) {
+  .actions > li { padding: 3px 14px; }
+  .actions .why { font-size: 14px; line-height: 1.3; }
+  .actions .attack { font-size: 12px; }
+}
 .how li { margin: 3px 0; }
 
 .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; padding: 8px 0;

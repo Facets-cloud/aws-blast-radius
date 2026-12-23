@@ -297,15 +297,18 @@ const appTable = (rows, mark) => {
 const pathTable = mark => table({
   rows: () => D.kubernetes.paths,
   search: p => [p.balancer, p.app, p.cluster, p.role, p.how, p.harm, ...p.through].join(" "),
-  empty: D.kubernetes.not_understood?.length
+  empty: D.unread
+    ? D.unread
+    : D.kubernetes.not_understood?.length
     ? "Some ways pods get roles were not understood, so a path may be missing."
     : "No likely path to a harmful role was found in what was read.",
   rowClass: () => mark,
   detail: p => el("div", null, el("h3", null, "How it is reached"), list(p.through), roleBehind(p.role)),
-  widths: [20, 22, 8, 22, 14, 14],
+  widths: [18, 19, 11, 6, 20, 13, 13],
   columns: [
     column("Public load balancer", p => p.balancer),
     column("App (namespace/service account)", p => p.app),
+    column("Cluster", p => p.cluster),
     column("Pods", p => p.pods, p => p.pods),
     column("Role", p => p.role),
     column("Role given by", p => p.how),
@@ -316,7 +319,7 @@ const pathTable = mark => table({
 const nodeTable = mark => table({
   rows: () => D.kubernetes.node_role_pods,
   search: p => [p.app, p.cluster, p.role, p.why, p.harm].join(" "),
-  empty: "No pod that can use its server's role was seen.",
+  empty: D.unread || "No pod that can use its server's role was seen.",
   rowClass: () => mark,
   detail: p => roleBehind(p.role),
   widths: [24, 16, 8, 20, 18, 14],
@@ -411,12 +414,13 @@ function reachViews() {
         ? "Pods behind these are under Likely paths. Firewall rules, Lambda and ECS were not checked."
         : "AWS does not show which pods (running apps) sit behind a service. Scan with --kubeconfig to see them. "
           + "Firewall rules, Lambda and ECS were not checked."),
+      D.unread ? el("p", { class: "mark" }, D.unread) : null,
       D.kubernetes.empty?.length ? soft("No pods are behind these public load balancers, so you can check and "
         + "remove them: " + D.kubernetes.empty.join(", ") + ".") : null,
       openTable(openRows(), "open-row"))],
     D.kubernetes.read ? ["paths", "Likely paths", () => el("div", null,
       soft("From a public load balancer to pods, their service account and a harmful role. Open does not mean breakable."),
-      pathTable("path-row"))] : null,
+      D.unread ? el("p", { class: "mark" }, D.unread) : null, pathTable("path-row"))] : null,
     D.kubernetes.read ? ["noderole", "Pods using the server's role", () => nodeTable("node-row")] : null,
     ["apps", "Apps and their access", () => el("div", null,
       soft(kept ? "\"Role last used\" is the last use of the role by anyone, not by this app. AWS keeps up to 400 days."

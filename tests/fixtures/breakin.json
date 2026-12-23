@@ -211,6 +211,52 @@
          "Effect": "Allow",
          "Action": "dynamodb:*",
          "Resource": "arn:aws:dynamodb:us-east-1:111122223333:table/billing"
+        },
+        {
+         "Effect": "Allow",
+         "Action": "iam:PassRole",
+         "Resource": "*"
+        }
+       ]
+      }
+     }
+    ],
+    "AttachedManagedPolicies": [],
+    "InstanceProfileList": []
+   },
+   {
+    "RoleName": "report-exporter",
+    "Arn": "arn:aws:iam::111122223333:role/report-exporter",
+    "Path": "/",
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Allow",
+       "Principal": {
+        "Federated": "arn:aws:iam::111122223333:oidc-provider/oidc.eks.example"
+       },
+       "Action": "sts:AssumeRoleWithWebIdentity",
+       "Condition": {
+        "StringEquals": {
+         "oidc.eks.example:sub": "system:serviceaccount:analytics:exporter"
+        }
+       }
+      }
+     ]
+    },
+    "RolePolicyList": [
+     {
+      "PolicyName": "inline",
+      "PolicyDocument": {
+       "Version": "2012-10-17",
+       "Statement": [
+        {
+         "Effect": "Allow",
+         "Action": [
+          "secretsmanager:GetSecretValue"
+         ],
+         "Resource": "*"
         }
        ]
       }
@@ -478,5 +524,92 @@
     "CloudTrailEvent": "{\"eventName\": \"AttachUserPolicy\", \"eventTime\": \"2026-12-20T02:16:00Z\", \"sourceIPAddress\": \"192.0.2.66\", \"requestParameters\": {\"userName\": \"support-tmp\"}, \"userIdentity\": {\"arn\": \"arn:aws:iam::111122223333:user/ci-uploader\", \"accessKeyId\": \"AKIAMADEUPEXAMPLE001\"}, \"errorCode\": \"AccessDenied\"}"
    }
   ]
+ },
+ "elbv2 describe-load-balancers us-east-1": {
+  "LoadBalancers": [
+   {
+    "LoadBalancerArn": "arn:aws:elasticloadbalancing:us-east-1:111122223333:loadbalancer/app/shop-web/abc",
+    "LoadBalancerName": "shop-web",
+    "Scheme": "internet-facing",
+    "Type": "application",
+    "DNSName": "k8s-shop-web-1.us-east-1.elb.amazonaws.com"
+   }
+  ]
+ },
+ "elbv2 describe-load-balancers eu-west-1": {
+  "LoadBalancers": [
+   {
+    "LoadBalancerArn": "arn:aws:elasticloadbalancing:eu-west-1:111122223333:loadbalancer/net/reports/abc",
+    "LoadBalancerName": "reports",
+    "Scheme": "internet-facing",
+    "Type": "network",
+    "DNSName": "k8s-reports-2.eu-west-1.elb.amazonaws.com"
+   }
+  ]
+ },
+ "elbv2 describe-tags us-east-1 arn:aws:elasticloadbalancing:us-east-1:111122223333:loadbalancer/app/shop-web/abc": {
+  "TagDescriptions": [
+   {
+    "ResourceArn": "arn:aws:elasticloadbalancing:us-east-1:111122223333:loadbalancer/app/shop-web/abc",
+    "Tags": [
+     {
+      "Key": "ingress.k8s.aws/stack",
+      "Value": "shop/web"
+     }
+    ]
+   }
+  ]
+ },
+ "elbv2 describe-tags eu-west-1 arn:aws:elasticloadbalancing:eu-west-1:111122223333:loadbalancer/net/reports/abc": {
+  "TagDescriptions": [
+   {
+    "ResourceArn": "arn:aws:elasticloadbalancing:eu-west-1:111122223333:loadbalancer/net/reports/abc",
+    "Tags": [
+     {
+      "Key": "service.k8s.aws/stack",
+      "Value": "analytics/reports"
+     }
+    ]
+   }
+  ]
+ },
+ "eks list-clusters eu-west-1": {
+  "clusters": [
+   "analytics",
+   "sandbox"
+  ]
+ },
+ "eks describe-cluster us-east-1 shop": {
+  "cluster": {
+   "name": "shop",
+   "endpoint": "https://AAA.gr7.us-east-1.eks.amazonaws.com",
+   "identity": {
+    "oidc": {
+     "issuer": "https://oidc.eks.example"
+    }
+   }
+  }
+ },
+ "eks describe-cluster eu-west-1 analytics": {
+  "cluster": {
+   "name": "analytics",
+   "endpoint": "https://BBB.gr7.eu-west-1.eks.amazonaws.com",
+   "identity": {
+    "oidc": {
+     "issuer": "https://oidc.eks.example"
+    }
+   }
+  }
+ },
+ "eks describe-cluster eu-west-1 sandbox": {
+  "cluster": {
+   "name": "sandbox",
+   "endpoint": "https://CCC.gr7.eu-west-1.eks.amazonaws.com",
+   "identity": {
+    "oidc": {
+     "issuer": "https://oidc.eks.example"
+    }
+   }
+  }
  }
 }

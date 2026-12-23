@@ -1,4 +1,5 @@
 """report.html is opened in a real headless browser. Account text is untrusted."""
+import datetime
 import http.server
 import re
 import shutil
@@ -124,6 +125,7 @@ def test_an_action_needs_a_way_in_and_states_the_attack(tmp_path):
     for role in data["roles"]:
         if role["internet_facing"]:
             role["risks"] = {"any_resource": "x"}
+    data["public_services"] = []
     page = dashboard.page_data(data, "guide")
     ids = [a["id"] for a in page["actions"]]
     assert "full" not in ids and "exposed" not in ids
@@ -174,13 +176,30 @@ def test_break_in_stays_loud_if_anything_was_made_even_with_keys_off(tmp_path):
     for activity in data["activity"]:
         activity["keys"] = {"E001": "inactive, used in these events"}
         activity["events"] = []
+    first = min(s["first"] for s in data["signs"])[:10]
+    start = str(datetime.date.fromisoformat(first) - datetime.timedelta(days=7))
     made = next(e for e in data["events"] if e["event"] == "CreateRole")  # by someone else, not the flagged user
-    quiet = {**made, "event": "InvokeModel"}
-    for events, flagged, state in (([made], [], "red"), ([quiet], [{**made, "event": "RunInstances"}], "red"),
-                                   ([{**made, "error": "AccessDenied"}], [], "quiet")):
+    old = {**made, "time": "2026-10-01T09:00:00Z", "from": "198.51.100.200"}
+    recent = {**old, "time": f"{start}T00:00:01Z"}
+    flagged_user = data["signs"][0]["who"]
+    bad_address = next(a for s in data["signs"] for a in s["from"])
+    quiet = {**recent, "event": "InvokeModel"}
+    for events, flagged, state in (
+            ([recent], [], "red"),                                   # from 7 days before the first sign
+            ([old], [], "quiet"),                                    # older, and nobody flagged
+            ([{**old, "who": flagged_user}], [], "red"),             # a flagged identity, any time
+            ([{**old, "from": bad_address}], [], "red"),             # a flagged address, any time
+            ([quiet], [{**recent, "event": "RunInstances"}], "red"),
+            ([quiet], [{**old, "who": flagged_user, "event": "PutBucketPolicy"}], "red"),
+            ([{**recent, "error": "AccessDenied"}], [], "quiet")):
         data["events"], data["activity"][0]["events"] = events, flagged
         line = dashboard.page_data(data, "guide")["breakin"]
-        assert line["state"] == state, line["text"]
+        assert line["state"] == state, (events, flagged, line["text"])
+        assert start in line["text"] and "earlier than the first sign" in line["text"], line["text"]
+    data["events"] = [old, {**old, "event": "CreateUser"}]
+    data["activity"][0]["events"] = []
+    line = dashboard.page_data(data, "guide")["breakin"]
+    assert "2 older changes are in Activity" in line["text"], line["text"]
     assert "90 days" in line["text"] and "users, keys" in line["text"], "quiet says what was searched"
     # A log search that did not finish cannot show that nothing was made.
     data["not_checked"] = [{"what": "cloudtrail lookup-events CreateUser", "region": "us-east-1", "why": "refused"}]
@@ -219,4 +238,4 @@ def test_first_screen_reads_plainly_when_one_role_and_no_service(tmp_path):
 def test_preflight_shows_account_before_reading_iam(tmp_path):
     r = run(tmp_path, "risky", "--preflight", confirm=False)
     assert r.returncode == 0 and "111122223333" in r.stdout and "us-east-1" in r.stdout
-    assert {c[1] for c in r.calls} == {"get-caller-identity", "describe-regions"}
+    assert {c[1] for c in r.calls} == {"get-caller-identity", "describe-regions", "list-clusters"}

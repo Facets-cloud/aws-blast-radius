@@ -337,7 +337,7 @@ def test_nothing_is_scanned_until_the_account_is_confirmed(tmp_path):
     r = run(tmp_path, "risky", confirm=False, stdin="no\n")
     assert r.returncode != 0 and not r.md
     assert ACCOUNT in r.stdout and "us-east-1" in r.stdout
-    assert {c[1] for c in r.calls} <= {"get-caller-identity", "describe-regions"}
+    assert {c[1] for c in r.calls} <= {"get-caller-identity", "describe-regions", "list-clusters"}
 
 
 def test_end_to_end_on_three_made_up_accounts(tmp_path):
