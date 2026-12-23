@@ -1,6 +1,6 @@
 ---
 name: aws-blast-radius
-description: Read-only check of one AWS account for blast radius risks. It looks for signs that someone is already in, roles with too much access, EC2 and EKS metadata settings, and who can read the Terraform state bucket. Use it whenever someone asks to check, audit or scan their AWS account, IAM roles or app permissions for security risk, over-permission or a possible break-in.
+description: Read-only check of one AWS account for blast radius risks. It looks for signs that someone is already in, roles with too much access, apps reachable through public load balancers, EC2 and EKS metadata settings, and who can read the Terraform state bucket. Use it whenever someone asks to check, audit or scan their AWS account, IAM roles or app permissions for security risk, over-permission or a possible break-in.
 ---
 
 # AWS blast radius check

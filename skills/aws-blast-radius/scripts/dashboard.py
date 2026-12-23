@@ -61,6 +61,7 @@ def role_rows(data):
             "trusted_by": r.get("trusted_by", []),
             "apps": r.get("apps", []),
             "servers": r.get("public_instances", []),
+            "exposure": r.get("exposure", ""),
             "internet": r.get("internet_facing", False),
             "pod": r.get("node_role", False) or r["role"] in pods,
             "used": r.get("used_by_app", False),
@@ -197,6 +198,7 @@ def page_data(data, guide):
         "changes": change_rows(data.get("events", [])),
         "state": data.get("state_bucket", {}),
         "servers": data.get("instances", []),
+        "workloads": data.get("workloads", []),
         "missed": missed,
         "limits": [plain(i["why"]) for i in data.get("not_checked", []) if i["what"] == "limit"],
     }

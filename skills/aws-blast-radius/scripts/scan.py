@@ -28,6 +28,10 @@ ALLOWED = {
     ("elbv2", "describe-load-balancers"): "elasticloadbalancing:DescribeLoadBalancers",
     ("elbv2", "describe-target-groups"): "elasticloadbalancing:DescribeTargetGroups",
     ("elbv2", "describe-target-health"): "elasticloadbalancing:DescribeTargetHealth",
+    ("elbv2", "describe-listeners"): "elasticloadbalancing:DescribeListeners",
+    ("elbv2", "describe-tags"): "elasticloadbalancing:DescribeTags",
+    ("elb", "describe-load-balancers"): "elasticloadbalancing:DescribeLoadBalancers",  # classic
+    ("elb", "describe-tags"): "elasticloadbalancing:DescribeTags",
     ("iam", "get-account-authorization-details"): "iam:GetAccountAuthorizationDetails",
     ("iam", "get-policy"): "iam:GetPolicy",
     ("iam", "get-policy-version"): "iam:GetPolicyVersion",
@@ -409,8 +413,88 @@ def show_write_ability(writes):
 
 # ---------------------------------------------------------------- collectors
 
+def balancer_tags(aws, service, region, asked, field, items):
+    """Tags of the load balancers, 20 at a time (the most AWS accepts): {name or ARN: {key: value}}."""
+    found = {}
+    for start in range(0, len(items), 20):
+        answer = aws.call(service, "describe-tags", region,
+                          cli_input_json=json.dumps({asked: items[start:start + 20]})) or {}
+        for item in answer.get("TagDescriptions", []):
+            found[item.get(field)] = {t["Key"]: t.get("Value", "") for t in item.get("Tags", [])}
+    return found
+
+
+def public_entry(name, kind, region, tags, ports):
+    """One public load balancer, named after the Kubernetes service or ingress that made it, if tagged."""
+    service = tags.get("kubernetes.io/service-name") or tags.get("service.k8s.aws/stack")
+    ingress = tags.get("ingress.k8s.aws/stack")
+    cluster = tags.get("elbv2.k8s.aws/cluster") or next(
+        (k.split("/", 2)[2] for k in tags if k.startswith("kubernetes.io/cluster/")), "")
+    return {"name": clean(name), "type": kind, "region": region, "ports": sorted({p for p in ports if p}),
+            "service": clean(service or ingress or ""),
+            "kind": "Kubernetes service" if service else "Kubernetes ingress" if ingress else "",
+            "cluster": clean(cluster), "instances": []}
+
+
+def read_classic_balancers(aws, region):
+    answer = aws.call("elb", "describe-load-balancers", region, limit=LIST_LIMIT) or {}
+    public = [b for b in answer.get("LoadBalancerDescriptions", []) if b.get("Scheme") == "internet-facing"]
+    tags = balancer_tags(aws, "elb", region, "LoadBalancerNames", "LoadBalancerName",
+                         [b["LoadBalancerName"] for b in public])
+    found = []
+    for b in public:
+        entry = public_entry(b["LoadBalancerName"], "classic", region, tags.get(b["LoadBalancerName"], {}),
+                             [l["Listener"].get("LoadBalancerPort") for l in b.get("ListenerDescriptions", [])])
+        entry["instances"] = [clean(i["InstanceId"]) for i in b.get("Instances", [])]
+        found.append(entry)
+    return found
+
+
+def read_balancers(aws, region):
+    """Public application and network load balancers, with the servers registered to them."""
+    balancers = aws.call("elbv2", "describe-load-balancers", region, limit=LIST_LIMIT) or {}
+    public = {b["LoadBalancerArn"]: b for b in balancers.get("LoadBalancers", [])
+              if b.get("Scheme") == "internet-facing"}
+    if not public:
+        return []
+    tags = balancer_tags(aws, "elbv2", region, "ResourceArns", "ResourceArn", list(public))
+    found = {}
+    for arn, b in public.items():
+        listeners = aws.call("elbv2", "describe-listeners", region, load_balancer_arn=arn) or {}
+        found[arn] = public_entry(b.get("LoadBalancerName") or arn.split("/")[-2], b.get("Type", "load"),
+                                  region, tags.get(arn, {}),
+                                  [l.get("Port") for l in listeners.get("Listeners", [])])
+    groups = aws.call("elbv2", "describe-target-groups", region, limit=LIST_LIMIT) or {}
+    for group in groups.get("TargetGroups", []):
+        behind = set(public) & set(group.get("LoadBalancerArns", []))
+        if not behind:
+            continue
+        if group.get("TargetType") != "instance":
+            aws.miss("internet exposure", region,
+                     "some internet-facing targets are pods, addresses or functions, "
+                     "so their roles could not be identified")
+            continue
+        health = aws.call("elbv2", "describe-target-health", region,
+                          target_group_arn=group["TargetGroupArn"]) or {}
+        ids = [clean(d["Target"]["Id"]) for d in health.get("TargetHealthDescriptions", [])]
+        for arn in behind:
+            found[arn]["instances"] += [i for i in ids if i not in found[arn]["instances"]]
+    return list(found.values())
+
+
+def exposure(servers):
+    """How these servers can be reached from the internet, in words."""
+    through = sorted({name for i in servers for name in i["balancers"]})
+    direct = any(i["public_ip"] for i in servers)
+    if through:
+        more = f" and {len(through) - 4} more" if len(through) > 4 else ""
+        return (f"Reachable through a public load balancer ({', '.join(through[:4])}{more})"
+                + (" and has a public IP" if direct else ""))
+    return "Has a public IP" if direct else "No public IP or public load balancer seen"
+
+
 def read_compute(aws, regions):
-    instances, public_ids, pod_roles, found_clusters = [], set(), [], []
+    instances, pod_roles, found_clusters, entries = [], [], [], []
     for region in regions:
         answer = aws.call("ec2", "describe-instances", region, limit=LIST_LIMIT) or {}
         for reservation in answer.get("Reservations", []):
@@ -428,28 +512,13 @@ def read_compute(aws, regions):
                     "group": clean(tags.get("aws:autoscaling:groupName")
                                    or tags.get("Name") or i["InstanceId"]),
                     "profile": role_name(i.get("IamInstanceProfile", {}).get("Arn", "")),
-                    "public": bool(i.get("PublicIpAddress")),
+                    "public_ip": bool(i.get("PublicIpAddress")),
                     "metadata_on": options.get("HttpEndpoint") != "disabled",
                     "tokens": clean(options.get("HttpTokens", "unknown")),
                     "hops": options.get("HttpPutResponseHopLimit"),
                 })
 
-        balancers = aws.call("elbv2", "describe-load-balancers", region, limit=LIST_LIMIT) or {}
-        internet = {b["LoadBalancerArn"] for b in balancers.get("LoadBalancers", [])
-                    if b.get("Scheme") == "internet-facing"}
-        if internet:
-            groups = aws.call("elbv2", "describe-target-groups", region, limit=LIST_LIMIT) or {}
-            for group in groups.get("TargetGroups", []):
-                if not internet & set(group.get("LoadBalancerArns", [])):
-                    continue
-                if group.get("TargetType") != "instance":
-                    aws.miss("internet exposure", region,
-                             "some internet-facing targets are pods, addresses or functions, "
-                             "so their roles could not be identified")
-                    continue
-                health = aws.call("elbv2", "describe-target-health", region,
-                                  target_group_arn=group["TargetGroupArn"]) or {}
-                public_ids.update(d["Target"]["Id"] for d in health.get("TargetHealthDescriptions", []))
+        entries += read_classic_balancers(aws, region) + read_balancers(aws, region)
 
         clusters = aws.call("eks", "list-clusters", region, limit=LIST_LIMIT) or {}
         found_clusters += [clean(name) for name in clusters.get("clusters", [])]
@@ -472,8 +541,9 @@ def read_compute(aws, regions):
                     pod_roles.append({"role": role_name(detail["nodegroup"].get("nodeRole")),
                                       "how": "EKS node role", "app": clean(f"{cluster}/{name}")})
     for i in instances:
-        i["public"] = i["public"] or i["id"] in public_ids
-    return instances, pod_roles, found_clusters
+        i["balancers"] = sorted({e["service"] or e["name"] for e in entries if i["id"] in e["instances"]})
+        i["public"] = i["public_ip"] or bool(i["balancers"])
+    return instances, pod_roles, found_clusters, entries
 
 
 def long_term_key(key_id):
@@ -845,6 +915,7 @@ def assess_roles(iam, account, instances, pod_roles):
             "grants": grants, "trusted_by": trusted_by(role), "boundary": role.get("boundary", False),
             "internet_facing": bool(public),
             "public_instances": [i["name"] or i["id"] for i in public],
+            "exposure": exposure(public) if public else "",
             "node_role": any(i["cluster"] for i in used_by)
             or any(p["role"] == name and p["how"] == "EKS node role" for p in pod_roles),
             "used_by_app": bool(apps or used_by or any(p["role"] == name for p in pod_roles)),
@@ -856,6 +927,35 @@ def assess_roles(iam, account, instances, pod_roles):
                               not set(r["risks"]) - minor, not r["used_by_app"],
                               -sum(weight[k] for k in r["risks"]), r["role"]))
     return found
+
+
+# ---------------------------------------------------------------- workloads
+
+def workloads(iam, instances, pod_roles, entries):
+    """Every app seen, its role, and whether it can be reached. Pods behind a service are not known."""
+    def row(app, kind, role, exposed):
+        return {"app": clean(app), "type": kind, "role": clean(role) if role else "", "exposed": exposed}
+
+    roles = (iam or {}).get("roles", {})
+    by_profile = {p: name for name, r in roles.items() for p in r["instance_profiles"]}
+    rows = [row(p["app"], "Service account (Pod Identity)", p["role"], "Not known")
+            for p in pod_roles if p["how"] != "EKS node role"]
+    rows += [row(app, "Service account (IRSA)", name, "Not known")
+             for name, r in sorted(roles.items()) if not r["service_linked"] for app in irsa_apps(r)]
+    groups = {}
+    for i in instances:
+        app = i["cluster"] or i["group"]
+        groups.setdefault((app, "EKS nodes" if i["cluster"] else "EC2 servers",
+                           by_profile.get(i["profile"], i["profile"])), []).append(i)
+    rows += [row(app, kind, role, exposure(servers)) for (app, kind, role), servers in sorted(groups.items())]
+    seen = {role for _, _, role in groups}
+    rows += [row(p["app"], "EKS nodes", p["role"], "No running server seen")
+             for p in pod_roles if p["how"] == "EKS node role" and p["role"] not in seen]
+    for e in entries:
+        ports = ", ".join(map(str, e["ports"])) or "not read"
+        rows.append(row(e["service"] or e["name"], e["kind"] or "Public load balancer", "",
+                        f"Reachable through public {e['type']} load balancer {e['name']}, port {ports}"))
+    return rows
 
 
 # ---------------------------------------------------------------- people
@@ -1168,8 +1268,9 @@ FIXED_LIMITS = [
     "Data events such as S3 file reads, and searches for GetSecretValue, AssumeRole and RunInstances.",
     "GuardDuty findings that were archived or that happened while GuardDuty was off.",
     "Lambda functions and ECS tasks were not read. Their roles were not tied to internet exposure. "
-    "EC2 counts as internet-facing if it has a public IP or sits behind an internet-facing load balancer. "
-    "Firewall rules were not checked.",
+    "EC2 counts as internet-facing if it has a public IP or is registered to a public classic, application "
+    "or network load balancer. CloudFront, API Gateway and firewall rules were not checked.",
+    "The pods behind a load balancer or service. They are not known without Kubernetes access.",
     "Inside Kubernetes. Pod roles come from EKS Pod Identity and IRSA trust rules only.",
     "Which users, roles and keys are unused.",
     "EC2 user data, Lambda environment variables, secrets and file contents. These are never read on purpose.",
@@ -1325,6 +1426,22 @@ def render(data):
     lines += [f"- {code(k['user'])}, key ending {code(k['key_ends'])}, {k['age_days']} days old"
               for k in data["old_keys"]]
 
+    lines += ["", "## Reachable from the internet", ""]
+    direct = [i for i in data["instances"] if i["public_ip"]]
+    for e in data["public_services"]:
+        ports = ", ".join(map(str, e["ports"])) or "not read"
+        lines.append(f"- {code(e['service'] or e['name'])}{' (' + e['kind'] + ')' if e['kind'] else ''}: "
+                     f"reachable through public {e['type']} load balancer {code(e['name'])}, port {ports}, "
+                     f"in {e['region']}")
+    lines += [f"- server {code(i['name'] or i['id'])} has a public IP ({i['region']})" for i in direct[:40]]
+    if len(direct) > 40:
+        lines.append(f"- {len(direct) - 40} more servers with a public IP are in report.json.")
+    if not direct and not data["public_services"]:
+        lines.append("No public load balancer or public IP was seen in the regions that could be read.")
+    else:
+        lines += ["", "The pods behind a service are not known without Kubernetes access. "
+                  "Firewall rules were not checked."]
+
     lines += ["", "## Servers and pods", "", "### EC2 and EKS metadata settings", ""]
     if not data["instances"]:
         lines.append("No running EC2 servers were seen in the regions that could be read.")
@@ -1332,7 +1449,8 @@ def render(data):
         setting = ("metadata service off" if not i["metadata_on"]
                    else f"IMDSv2 {i['tokens']}, hop limit {i['hops']}")
         extra = f", EKS node of {code(i['cluster'])}" if i["cluster"] else ""
-        extra += ", internet-facing" if i["public"] else ""
+        extra += ", has a public IP" if i["public_ip"] else ""
+        extra += ", behind a public load balancer" if i["balancers"] else ""
         lines.append(f"- {code(i['name'] or i['id'])} ({i['region']}{extra}): {setting}")
     if len(data["instances"]) > 40:
         lines.append(f"- {len(data['instances']) - 40} more are in report.json.")
@@ -1388,7 +1506,7 @@ def render(data):
 def scan(aws, who, regions, iam, bucket):
     now = datetime.datetime.now(datetime.timezone.utc)
     print("Reading servers, load balancers and EKS...", file=sys.stderr)
-    instances, pod_roles, clusters = read_compute(aws, regions)
+    instances, pod_roles, clusters, entries = read_compute(aws, regions)
     print("Reading GuardDuty and CloudTrail (a few minutes on many regions)...", file=sys.stderr)
     data = {
         "account": who["Account"], "identity": clean(who["Arn"], 200),
@@ -1407,6 +1525,8 @@ def scan(aws, who, regions, iam, bucket):
     data["other_accounts"] = [{"id": number, "name": name} for number, name in others]
     data["scope"] = [f"Only account {who['Account']} was checked.", sentence,
                      *compute_found(aws, instances, clusters)]
+    data["public_services"] = entries
+    data["workloads"] = workloads(iam, instances, pod_roles, entries)
     data["admin_users"], data["limited_admin_users"] = admin_people(iam)
     data["state_bucket"] = read_state_bucket(aws, bucket, iam, data["roles"] or [])
     data["signs"] = break_in_signs(data)

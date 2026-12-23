@@ -90,7 +90,7 @@ const words = r => [
   ...D.kinds.filter(k => k.key in r.can).map(k => label[k.key]),
   ...D.kinds.filter(k => k.key in r.limited).map(k => label[k.key] + " (may be limited)"),
 ].join(", ");
-const usedBy = r => r.internet ? "Internet-facing server" : r.pod ? "Pod or EKS node"
+const usedBy = r => r.internet ? "Exposed server" : r.pod ? "Pod or EKS node"
   : r.used ? "Server or app" : "No server or pod seen";
 
 const roleFilters = [
@@ -139,7 +139,8 @@ function roleDetail(r) {
     r.trusted_by.some(t => t.conditions.length)
       ? soft("Conditions are shown as written. They were not tested, and a condition alone does not make a role safe.") : null,
     r.apps.length ? [el("h3", null, "Apps seen using it"), list(r.apps)] : null,
-    r.servers.length ? [el("h3", null, "Internet-facing servers using it"), list(r.servers)] : null,
+    r.servers.length ? [el("h3", null, "Exposed servers using it"),
+      r.exposure ? el("p", null, r.exposure + ".") : null, list(r.servers)] : null,
     r.used || r.apps.length ? null : soft("No EC2 server or pod was seen using it. Lambda and ECS were not read, and last use was not checked."),
     r.notes.length ? [el("h3", null, "Limits of this check"), list(r.notes)] : null,
     el("h3", null, "Next step"), list(nextStep(r)));
@@ -214,6 +215,36 @@ function rolesPanel() {
     chips, view);
 }
 let setRoleFilter = () => {};
+
+// ------------------------------------------------------------- workloads
+
+function workloadsPanel() {
+  const roleOf = w => D.roles.find(r => r.name === w.role);
+  const canDo = w => !w.role ? "Not known" : roleOf(w) ? words(roleOf(w)) : "Nothing flagged";
+  return el("div", null,
+    soft("Apps, their roles and whether they can be reached. The pods behind a service are not known without "
+      + "Kubernetes access. Lambda and ECS were not read."),
+    table({
+      rows: () => D.workloads,
+      search: w => [w.app, w.type, w.role, w.exposed, canDo(w)].join(" "),
+      empty: "No app was seen: no EC2 server, service account role or public load balancer.",
+      rowClass: () => "workload-row",
+      columns: [
+        column("App", w => w.app),
+        column("Type", w => w.type),
+        column("Role", w => w.role || "Not known"),
+        column("What it can do", canDo),
+        column("Exposed", w => w.exposed),
+      ],
+      detail: w => {
+        const role = roleOf(w);
+        if (role) return roleDetail(role);
+        return soft(w.role
+          ? "No risk pattern was flagged for the role " + w.role + ". This does not mean it is safe."
+          : "Which role serves this is not known without Kubernetes access.");
+      },
+    }));
+}
 
 // ------------------------------------------------------------- other panels
 
@@ -366,7 +397,9 @@ function serversPanel() {
     columns: [
       column("Server", i => i.name || i.id),
       column("Region", i => i.region),
-      column("Internet-facing", i => i.public ? "yes" : "no"),
+      column("Exposed", i => [i.public_ip ? "has a public IP" : "",
+        i.balancers?.length ? "reachable through a public load balancer (" + i.balancers.join(", ") + ")" : ""]
+        .filter(Boolean).join(" and ") || "not seen"),
       column("Metadata service (hands the server its role)", i => !i.metadata_on ? "off"
         : "IMDSv2 " + i.tokens + ", hop limit " + i.hops),
       column("EKS cluster", i => i.cluster || "none"),
@@ -395,6 +428,7 @@ function missedPanel() {
 const panels = [
   ["signs", "Break-in signs", signsPanel],
   ["roles", "Roles", rolesPanel],
+  ["workloads", "Workloads", workloadsPanel],
   ["people", "People", peoplePanel],
   ["keys", "Access keys", keysPanel],
   ["guardduty", "GuardDuty and logging", guardPanel],

@@ -1,7 +1,7 @@
 {
   "account": "111122223333",
   "identity": "arn:aws:sts::111122223333:assumed-role/deploy-admin/sam",
-  "time": "2026-12-23 08:01 UTC",
+  "time": "2026-12-23 08:47 UTC",
   "regions": [
     "eu-west-1",
     "us-east-1"
@@ -99,6 +99,7 @@
       "boundary": false,
       "internet_facing": false,
       "public_instances": [],
+      "exposure": "",
       "node_role": false,
       "used_by_app": false
     },
@@ -197,6 +198,7 @@
       "public_instances": [
         "image-resizer"
       ],
+      "exposure": "Has a public IP",
       "node_role": false,
       "used_by_app": true
     },
@@ -232,6 +234,7 @@
       "boundary": false,
       "internet_facing": false,
       "public_instances": [],
+      "exposure": "",
       "node_role": true,
       "used_by_app": true
     },
@@ -271,6 +274,7 @@
       "boundary": false,
       "internet_facing": false,
       "public_instances": [],
+      "exposure": "",
       "node_role": false,
       "used_by_app": true
     },
@@ -323,6 +327,7 @@
       "boundary": false,
       "internet_facing": false,
       "public_instances": [],
+      "exposure": "",
       "node_role": false,
       "used_by_app": false
     }
@@ -335,10 +340,12 @@
       "cluster": "",
       "group": "image-resizer",
       "profile": "image-resizer",
-      "public": true,
+      "public_ip": true,
       "metadata_on": true,
       "tokens": "optional",
       "hops": 2,
+      "balancers": [],
+      "public": true,
       "role": "image-resizer"
     },
     {
@@ -348,10 +355,12 @@
       "cluster": "shop",
       "group": "shop-node-1",
       "profile": "eks-node",
-      "public": false,
+      "public_ip": false,
       "metadata_on": true,
       "tokens": "required",
       "hops": 2,
+      "balancers": [],
+      "public": false,
       "role": "eks-node"
     },
     {
@@ -361,10 +370,12 @@
       "cluster": "",
       "group": "report-job",
       "profile": "image-resizer",
-      "public": false,
+      "public_ip": false,
       "metadata_on": true,
       "tokens": "required",
       "hops": 1,
+      "balancers": [],
+      "public": false,
       "role": "image-resizer"
     }
   ],
@@ -387,6 +398,39 @@
   "scope": [
     "Only account 111122223333 was checked.",
     "AWS listed no other account in your organisation."
+  ],
+  "public_services": [],
+  "workloads": [
+    {
+      "app": "shop/shop/cart",
+      "type": "Service account (Pod Identity)",
+      "role": "image-resizer",
+      "exposed": "Not known"
+    },
+    {
+      "app": "billing/worker",
+      "type": "Service account (IRSA)",
+      "role": "billing-worker",
+      "exposed": "Not known"
+    },
+    {
+      "app": "image-resizer",
+      "type": "EC2 servers",
+      "role": "image-resizer",
+      "exposed": "Has a public IP"
+    },
+    {
+      "app": "report-job",
+      "type": "EC2 servers",
+      "role": "image-resizer",
+      "exposed": "No public IP or public load balancer seen"
+    },
+    {
+      "app": "shop",
+      "type": "EKS nodes",
+      "role": "eks-node",
+      "exposed": "No public IP or public load balancer seen"
+    }
   ],
   "admin_users": [],
   "limited_admin_users": [],
@@ -506,7 +550,12 @@
     {
       "what": "limit",
       "region": "all",
-      "why": "Lambda functions and ECS tasks were not read. Their roles were not tied to internet exposure. EC2 counts as internet-facing if it has a public IP or sits behind an internet-facing load balancer. Firewall rules were not checked."
+      "why": "Lambda functions and ECS tasks were not read. Their roles were not tied to internet exposure. EC2 counts as internet-facing if it has a public IP or is registered to a public classic, application or network load balancer. CloudFront, API Gateway and firewall rules were not checked."
+    },
+    {
+      "what": "limit",
+      "region": "all",
+      "why": "The pods behind a load balancer or service. They are not known without Kubernetes access."
     },
     {
       "what": "limit",
