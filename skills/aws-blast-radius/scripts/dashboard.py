@@ -12,21 +12,20 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 
-# Filters on the roles table, and the words for each kind of access. Most serious first.
+# Short words for each kind of access. Most serious first.
 KINDS = [
-    # (key, short label, "these roles ...")
-    ("admin", "Full control", "can take full control"),
-    ("web", "Any web sign-in token", "can be used with any web sign-in token"),
-    ("outside", "Used from outside the account", "can be used from outside the account"),
-    ("passrole", "Hand roles to services", "can hand roles to AWS services"),
-    ("files", "Read any S3 file", "can read files in any S3 bucket"),
-    ("secrets", "Read secrets", "can read secrets"),
-    ("secret_named", "Read named secrets only", "can read named secrets"),
-    ("backups", "Copy or restore backups", "can copy or restore backups"),
-    ("except", "Everything except a list", "allow everything except a list"),
-    ("wildcard", "All actions of some services", "have all actions of some services"),
-    ("shared", "Shared by apps", "are shared by several apps"),
-    ("any_resource", "Change any resource of some kinds", "can change any resource of some kinds"),
+    ("admin", "Full control"),
+    ("web", "Open web sign-in"),
+    ("outside", "Used from outside the account"),
+    ("passrole", "Hand roles to services"),
+    ("files", "Read any stored file"),
+    ("secrets", "Read secrets"),
+    ("secret_named", "Read named secrets only"),
+    ("backups", "Copy or restore backups"),
+    ("except", "Everything except a list"),
+    ("wildcard", "Everything in some services"),
+    ("shared", "Shared by apps"),
+    ("any_resource", "Change any item of some kinds"),
 ]
 
 
@@ -45,6 +44,12 @@ def not_checked(data):
         if item["what"] != "limit":
             found.setdefault((item["what"], item["why"]), set()).add(item["region"])
     return [{"what": what, "why": why, "regions": sorted(regions)} for (what, why), regions in found.items()]
+
+
+def page_words(item):
+    """AWS command names, in words, for the page."""
+    what = item["what"].replace("cloudtrail lookup-events", "activity log search:")
+    return {**item, "what": what}
 
 
 def script_error(item):
@@ -99,9 +104,8 @@ def identity_panels(data):
         live = [k["end"] for k in states if k["state"].startswith("active, used")]
         next_steps = []
         if live:
-            next_steps.append(f"If you cannot explain these events, deactivate the access key ending "
-                              f"{', '.join(live)} now.")
-        next_steps.append("Ask the owner of this identity whether they expected each event below.")
+            next_steps.append(f"If you cannot explain this, switch off the key ending {', '.join(live)} now.")
+        next_steps.append("Ask the owner if they did each thing below.")
         next_steps.append("If nobody did, follow \"If you find something\" in the guide.")
         panels.append({
             "who": a["who"], "from": day(a["start"]), "to": day(a["end"]),
@@ -147,8 +151,9 @@ def has(role, kind):
 def logging_action(data):
     off = [t["name"] for t in data.get("trails", []) if t["logging"] is False]
     return off and action(
-        "logging", "Turn CloudTrail logging back on", f"{count_of(len(off), 'trail')} not recording", off, "names",
-        ["Ask your team who stopped it and why. An attacker may do this to hide.",
+        "logging", "Turn the activity log back on",
+        f"{count_of(len(off), 'log')} (CloudTrail) not recording", off, "names",
+        ["Ask who stopped it. Attackers do this to hide.",
          "Turn it on: aws cloudtrail start-logging --name TRAIL"])
 
 
@@ -158,25 +163,21 @@ def full_action(roles):
     main = sure or maybe
     if not main:
         return None
-    parts = [f"{sum(r['used'] for r in main)} used by a server or pod",
-             f"{sum(has(r, 'outside') for r in main)} open to outside accounts",
-             f"{sum(not r['used'] for r in main)} with no server or pod seen"]
-    why = f"{count_of(len(main), 'role')}: {', '.join(parts)}"
+    why = (f"{count_of(len(main), 'role')}. {sum(r['used'] for r in main)} used by a server or pod. "
+           f"{sum(has(r, 'outside') for r in main)} open to other accounts. "
+           f"{sum(not r['used'] for r in main)} with no server or pod seen")
     if sure and maybe:
         why += f". {len(maybe)} more may be limited"
     elif maybe:
-        why += ". All may be limited by a Deny rule, a condition or a boundary"
+        why += ". All may be limited by another rule"
     return action(
         "full", "Take full control away from roles" if sure else "Check roles that may have full control", why,
         [r["name"] for r in sure + maybe], "roles",
-        ["Start with roles on servers that can be reached from the internet. Change one role at a time.",
-         "See what a role has really used: aws iam generate-service-last-accessed-details --arn ROLE_ARN, "
+        ["Start with roles on servers open to the internet. Do one role at a time.",
+         "See what a role has used: aws iam generate-service-last-accessed-details --arn ROLE_ARN, "
          "then aws iam get-service-last-accessed-details --job-id JOB_ID",
-         "No server or pod seen does not prove a role is unused: Lambda and ECS were not read. "
-         "Check its last use before you remove it.",
-         "Write a smaller policy (IAM Access Analyzer can draft one from CloudTrail) and ask the team "
-         "that owns the app.",
-         "Test in staging, then change production while the team watches. Keep the old policy to restore."])
+         "No server or pod seen does not mean unused. Check last use before you remove it.",
+         "Give it only what it uses. Test first. Keep the old permissions so you can undo."])
 
 
 def people_action(data):
@@ -189,7 +190,7 @@ def people_action(data):
     groups = {g for p in found for g in p["groups"]}
     through = sum(bool(p["groups"]) and not p["own_policy"] for p in found)
     how = (f"all through {count_of(len(groups), 'group')}" if through == len(found)
-           else f"{through} only through a group" if through else "through their own policies")
+           else f"{through} only through a group" if through else "through their own permissions")
     why = f"{count_of(len(found), 'person', 'people')}, {how}"
     if limited:
         reasons = " and ".join(sorted({r for p in limited for r in p["reasons"]}))
@@ -197,9 +198,9 @@ def people_action(data):
         why += f" ({some}may be limited by {reasons})"
     return action(
         "people", "Check who needs to be an admin", why, [p["user"] for p in found], "people",
-        ["Ask each person whether they need full control for daily work.",
-         "Take the others out of the admin group, or remove their admin policy, and give them a smaller one.",
-         "Where a Deny rule has a condition, read it and test whether it really stops full control."])
+        ["Ask each person if they need full control every day.",
+         "If not, take them out of the admin group and give them less.",
+         "A Deny rule blocks actions. If it has a condition, test that it really blocks."])
 
 
 def exposed_action(data, roles):
@@ -211,24 +212,23 @@ def exposed_action(data, roles):
     used = [by_name[n] for n in sorted({i.get("role", "") for i in public}) if n in by_name]
     found = []
     for kind, one, many in [("admin", "has full control", "have full control"),
-                            ("secrets", "reads secrets or parameters", "read secrets or parameters"),
+                            ("secrets", "reads secrets", "read secrets"),
                             ("secret_named", "reads only named secrets", "read only named secrets")]:
         sure = sum(kind in r["can"] for r in used)
         maybe = sum(kind in r["limited"] for r in used)
         if sure:
-            found.append(f"{sure} of their roles {one if sure == 1 else many}")
+            found.append(f"{count_of(sure, 'of their roles', 'of their roles')} {one if sure == 1 else many}")
         if maybe:
             found.append(f"{maybe} of their roles may {many} (may be limited)")
-    why = (f"{len(public)} of {count_of(len(servers), 'server')} reachable from the internet. "
-           f"{'. '.join(found) or 'None of their roles was flagged for full control or secrets'}. "
+    why = (f"{len(public)} of {count_of(len(servers), 'server')} can be reached from the internet. "
+           f"{'. '.join(found) or 'Their roles were not flagged for full control or secrets'}. "
            "Ports not checked")
     return action(
         "exposed", "Protect servers open to the internet", why, [i["id"] for i in public], "servers",
-        ["Check that each one needs to be reachable. Read its security group rules: this check did not.",
-         "Cut what its role can do: an attacker who gets into the app gets the role.",
-         "Require version 2 of the metadata service with hop limit 1. Test on one server first, apps can "
-         "break: aws ec2 modify-instance-metadata-options --instance-id ID --http-tokens required "
-         "--http-put-response-hop-limit 1"])
+        ["Close the ones that need not be open. Firewall rules were not checked.",
+         "Cut what each server's role can do. Whoever breaks into the app gets that role.",
+         "Make the role keys harder to steal. Test one server first: aws ec2 modify-instance-metadata-options "
+         "--instance-id ID --http-tokens required --http-put-response-hop-limit 1"])
 
 
 def keys_action(data):
@@ -239,18 +239,18 @@ def keys_action(data):
     console = [k["console_password"] for k in keys]
     login = sum(c is True for c in console)
     unknown = sum(c is None for c in console)
-    logins = f"{login} with console login" if login else "none with console login"
+    logins = f"{login} with a sign-in password" if login else "none with a sign-in password"
     if unknown:
-        logins = f"{logins if login else 'console login'} not checked for {unknown}"
+        logins = f"{logins if login else 'sign-in password'} not checked for {unknown}"
     oldest = max(ages)
     why = (f"{len(keys)} over 90 days, {sum(a > 365 for a in ages)} over 1 year, oldest "
            f"{f'{oldest / 365:.1f} years' if oldest > 365 else f'{oldest} days'}, {logins}")
     return action(
         "keys", "Replace old access keys", why, [k["key_ends"] for k in keys], "keys",
-        ["Ask the owner of each key what still uses it. The IAM credential report shows when it was last used.",
-         "Make a new key, or better use a role, and move the app to it.",
-         "Switch the old key off first: aws iam update-access-key --user-name USER --access-key-id KEY_ID "
-         "--status Inactive. Delete it after nothing has failed."])
+        ["Ask each owner what still uses the key.",
+         "Make a new key, or use a role instead.",
+         "Switch the old key off: aws iam update-access-key --user-name USER --access-key-id KEY_ID "
+         "--status Inactive. Delete it later if nothing breaks."])
 
 
 def roles_action(roles, key, kind, title, why, how):
@@ -274,12 +274,12 @@ def state_action(data):
     state = data.get("state_bucket", {})
     found = [r["role"] for r in state.get("roles", []) if r["app"]]
     maybe = sum(r["app"] and r["conditional"] for r in state.get("roles", []))
-    why = f"{count_of(len(found), 'app role')} can read the Terraform state bucket"
+    why = f"{count_of(len(found), 'app role')} can read the Terraform state file"
     return found and action(
         "state", "Stop apps reading Terraform state", why + (f" ({maybe} may be limited)" if maybe else ""),
         found, "names",
-        ["State can hold passwords and keys in plain text.",
-         "Remove the bucket from these roles. Let only the Terraform pipeline and a few named people read it."])
+        ["The state file can hold passwords and keys.",
+         "Remove these roles' access to the bucket. Let only Terraform and a few people read it."])
 
 
 def guard_action(data):
@@ -291,28 +291,26 @@ def guard_action(data):
     unread = sum(e.get("findings_checked") is False for e in guard.values())
     if not off and not findings:
         return None
-    why = f"On in {on} of {count_of(len(guard), 'region')}, {count_of(sum(findings.values()), 'open finding')} there"
+    why = f"On in {on} of {count_of(len(guard), 'region')}, {count_of(sum(findings.values()), 'open alert')} there"
     why += f". {unknown} not checked" if unknown else ""
-    why += f". Findings not read in {unread}" if unread else ""
+    why += f". Alerts not read in {unread}" if unread else ""
     return action(
-        "guardduty", "Turn on threat detection (GuardDuty)" if off else "Read the open GuardDuty findings", why,
+        "guardduty", "Turn on threat alarms (GuardDuty)" if off else "Read the open threat alerts", why,
         off or list(findings), "regions",
-        ["GuardDuty is the AWS service that looks for stolen credentials. It costs money and works one region "
-         "at a time.",
-         "Turn it on in each region, including ones you do not use: aws guardduty create-detector --enable "
-         "--region REGION",
-         "Read each open finding and confirm whether your team caused it."])
+        ["GuardDuty warns you about stolen keys and attacks. It costs money.",
+         "Turn it on in every region: aws guardduty create-detector --enable --region REGION",
+         "Read each open alert. Check if your team caused it."])
 
 
 def metadata_action(data):
     found = [i["id"] for i in data.get("instances", []) if i["metadata_on"] and i["profile"]
              and (i["tokens"] != "required" or (i["cluster"] and (i["hops"] or 2) > 1))]
     return found and action(
-        "metadata", "Make server roles harder to steal",
-        f"{count_of(len(found), 'server')} allow version 1 of the metadata service or a hop limit above 1", found,
-        "servers",
-        ["The metadata service hands a server its role. Old software may still use version 1.",
-         "Test on one server first, apps can break: aws ec2 modify-instance-metadata-options --instance-id ID "
+        "metadata", "Protect the role keys on servers",
+        f"{count_of(len(found), 'server')} with an easy way to steal them (old metadata service or hop limit "
+        "above 1)", found, "servers",
+        ["A server gets its role keys from a local address, the metadata service.",
+         "Test one server first, apps can break: aws ec2 modify-instance-metadata-options --instance-id ID "
          "--http-tokens required --http-put-response-hop-limit 1",
          "Set the same in the launch template, so new servers keep it."])
 
@@ -322,20 +320,21 @@ def actions(data, roles):
         logging_action(data),
         full_action(roles),
         people_action(data),
-        roles_action(roles, "web", "web", "Limit who can sign in to web roles",
-                     lambda f: f"{count_of(len(f), 'role')} can be used with any web sign-in token",
-                     ["Add a condition to each trust rule that names the audience and the subject allowed."]),
+        roles_action(roles, "web", "web", "Limit who can use web sign-in roles",
+                     lambda f: f"{count_of(len(f), 'role')} open to any web sign-in",
+                     ["In each role's trust rule (who may use it), name the app and user allowed."]),
         exposed_action(data, roles),
         state_action(data),
         keys_action(data),
-        roles_action(roles, "outside", "outside", "Confirm outside access", outside_why,
-                     ["Confirm you know each outside account and still need it.",
-                      "Remove the others from the role's trust rules. For a vendor, require an external ID."]),
+        roles_action(roles, "outside", "outside", "Check access from other accounts", outside_why,
+                     ["Check you know each account and still need it.",
+                      "Remove the rest from the role's trust rule (who may use it). Ask vendors to use an "
+                      "external ID, a shared code."]),
         guard_action(data),
         metadata_action(data),
         roles_action(roles, "shared", "shared", "Give each app its own role",
                      lambda f: f"{count_of(len(f), 'role')} shared by several apps",
-                     ["A shared role has the access of every app that uses it. Split it, one app at a time."]),
+                     ["Each app gets all the access of a shared role. Split it, one app at a time."]),
     ]
     return [a for a in found if a]
 
@@ -360,21 +359,19 @@ def breakin(data, age):
     """One line about signs of a break-in. Quiet only when every key behind every sign is off."""
     signs = data.get("signs", [])
     if not signs:
-        return {"state": "none", "text": "The checks that ran saw no sign of a break-in. One can happen without "
-                                         "a sign.", "how": []}
+        return {"state": "none", "text": "No sign of a break-in was seen. One can happen without a sign.", "how": []}
     states = key_states(data)
     behind = [states.get(s["who"], "unknown") for s in signs]
-    head = f"{count_of(len(signs), 'sign')}, newest {count_of(age, 'day')} old at this check"
-    how = ["Ask the owner of each identity whether they expected these events.",
-           "If nobody did, stop the access first: aws iam update-access-key --user-name USER --access-key-id "
-           "KEY_ID --status Inactive, then add a policy that denies everything to that user or role.",
-           "Keep the evidence. Do not delete servers or users yet.",
-           "Then fix the way in, remove what was created and make new credentials."]
+    head = f"{count_of(len(signs), 'sign')}, newest {count_of(age, 'day')} old"
+    how = ["Ask the owner if they did this.",
+           "If not, switch off the key: aws iam update-access-key --user-name USER --access-key-id KEY_ID "
+           "--status Inactive. Then block that user or role.",
+           "Keep the evidence. Do not delete anything yet.",
+           "Close the way in, remove what was added, and change passwords and keys."]
     if all(s == "off" for s in behind):
         return {"state": "quiet", "how": how,
-                "text": f"Break-in: {head}. The keys are inactive or deleted. Confirm who did it."}
-    why = "A key behind them is still active." if "active" in behind else \
-        "It is not known whether the access behind them has been stopped."
+                "text": f"Break-in: {head}. The keys are off or deleted. Confirm who did it."}
+    why = "A key behind them is still active." if "active" in behind else "It is not known if access was stopped."
     return {"state": "red", "how": how, "text": f"Possible break-in: {head}. {why}"}
 
 
@@ -386,9 +383,9 @@ def page_data(data, guide):
               0) if newest else 0
     gaps = []
     if data.get("roles_read", "all") != "all":
-        gaps.append("Not every role or policy could be read, so role counts are not complete.")
+        gaps.append("Some roles could not be read, so role counts are not complete.")
     if not data.get("users_read", True):
-        gaps.append("IAM users and their access keys could not be read.")
+        gaps.append("Users and their keys could not be read.")
     missed = not_checked(data)
     return {
         "account": data["account"], "identity": data["identity"], "time": data["time"],
@@ -400,7 +397,7 @@ def page_data(data, guide):
         "actions": actions(data, roles),
         "signs": [{"text": plain(s["text"]), "first": day(s["first"]), "last": day(s["last"])} for s in signs],
         "identities": identity_panels(data),
-        "kinds": [{"key": k, "label": label, "these": these} for k, label, these in KINDS],
+        "kinds": [{"key": k, "label": label} for k, label in KINDS],
         "roles": roles,
         "roles_read": data.get("roles_read", "all"),
         "people": data.get("admin_users", []) + data.get("limited_admin_users", [])
@@ -414,7 +411,7 @@ def page_data(data, guide):
         "workloads": data.get("workloads", []),
         "seen_days": data.get("seen", {}).get("days"),
         "seen_window": data.get("seen", {}).get("window", []),
-        "missed": [m for m in missed if m["what"] != "whole region" and not script_error(m)],
+        "missed": [page_words(m) for m in missed if m["what"] != "whole region" and not script_error(m)],
         "switched_off": sorted({r for m in missed if m["what"] == "whole region" for r in m["regions"]}),
         "limits": [plain(i["why"]) for i in data.get("not_checked", []) if i["what"] == "limit"],
     }

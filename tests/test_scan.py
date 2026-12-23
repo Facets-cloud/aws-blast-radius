@@ -196,7 +196,7 @@ def flagged_user_account(tmp_path):
 def test_flagged_identity_shows_what_worked_before_what_was_refused(tmp_path):
     r = flagged_user_account(tmp_path)
     assert r.returncode == 0, r.stderr
-    activity = section(r.md, "What the flagged identities did")
+    activity = section(r.md, "What the flagged users did")
     assert activity.index("GetSecretValue") < activity.index("RunInstances")
     assert "demo/report-db" in activity and "Worked" in activity and "Refused" in activity
 
@@ -205,7 +205,7 @@ def test_flagged_user_keys_and_dates_are_stated(tmp_path):
     r = flagged_user_account(tmp_path)
     top = r.md.split("## ")[0]
     assert "2026-12-01 to 2026-12-15" in top
-    activity = section(r.md, "What the flagged identities did")
+    activity = section(r.md, "What the flagged users did")
     assert "`E111`: active, used in these events" in activity and "`E222`: deleted" in activity
     assert "`E333`: active, not seen in these events" in activity
     five = section(r.md, "Five things to fix first")
@@ -214,9 +214,9 @@ def test_flagged_user_keys_and_dates_are_stated(tmp_path):
 
 def test_flagged_identity_window_ends_with_a_date_not_a_key_ending(tmp_path):
     r = flagged_user_account(tmp_path)
-    activity = section(r.md, "What the flagged identities did")
+    activity = section(r.md, "What the flagged users did")
     flagged = activity.split("user/report-bot`", 1)[1].split("###", 1)[0]
-    assert "events from 2026-11-30 to 2026-12-02." in flagged
+    assert "from 2026-11-30 to 2026-12-02." in flagged
 
 
 def test_stolen_key_ranks_above_logging_being_stopped(tmp_path):

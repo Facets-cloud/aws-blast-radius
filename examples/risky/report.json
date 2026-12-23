@@ -106,11 +106,11 @@
     {
       "role": "image-resizer",
       "risks": {
-        "wildcard": "has whole-service permissions: `s3:*`",
-        "passrole": "can hand roles to AWS services (`iam:PassRole`)",
+        "wildcard": "can do anything in these AWS services: `s3:*`",
+        "passrole": "can hand its roles to AWS services (`iam:PassRole`)",
         "secrets": "can read secrets",
-        "files": "can read files in any S3 bucket",
-        "any_resource": "can change or use any resource of some kinds (`*` as the resource)",
+        "files": "can read any file in any storage bucket (S3)",
+        "any_resource": "can change any item of some kinds, not only its own (`*` as the resource)",
         "shared": "is shared by 3 apps"
       },
       "limited": {},
@@ -241,7 +241,7 @@
     {
       "role": "billing-worker",
       "risks": {
-        "wildcard": "has whole-service permissions: `dynamodb:*`"
+        "wildcard": "can do anything in these AWS services: `dynamodb:*`"
       },
       "limited": {},
       "notes": [],
@@ -281,8 +281,8 @@
     {
       "role": "vendor-reporting",
       "risks": {
-        "backups": "can copy, share or restore backups",
-        "any_resource": "can change or use any resource of some kinds (`*` as the resource)",
+        "backups": "can copy, share or restore database and disk backups",
+        "any_resource": "can change any item of some kinds, not only its own (`*` as the resource)",
         "outside": "can be used by account 999988887777"
       },
       "limited": {},
@@ -486,39 +486,39 @@
   "top": [
     {
       "title": "Take full control away from: `deploy-admin`",
-      "why": "these roles can give themselves any permission in the account",
+      "why": "these roles can give themselves any permission",
       "step": "Step 2, then Step 4",
       "count": 1,
       "tab": "roles",
       "filter": "full"
     },
     {
-      "title": "Cut the access of internet-facing roles: `image-resizer`",
-      "why": "an attacker who gets into the app gets all of this access",
+      "title": "Cut what internet-facing apps can do. Roles: `image-resizer`",
+      "why": "breaking into the app gives all of this access",
       "step": "Step 2, then Step 4",
       "count": 1,
       "tab": "roles",
       "filter": "internet"
     },
     {
-      "title": "Turn on GuardDuty in 1 region(s): `eu-west-1`",
-      "why": "nothing is watching for stolen credentials there",
+      "title": "Turn on threat alarms (GuardDuty) in 1 region(s): `eu-west-1`",
+      "why": "nothing is watching for stolen keys there",
       "step": "Step 1",
       "count": 1,
       "tab": "guardduty",
       "filter": ""
     },
     {
-      "title": "Stop app roles reading Terraform state: `image-resizer`",
-      "why": "state can hold passwords and keys in plain text",
+      "title": "Stop apps reading the Terraform state file. Roles: `image-resizer`",
+      "why": "it can hold passwords and keys",
       "step": "Step 3",
       "count": 1,
       "tab": "state",
       "filter": ""
     },
     {
-      "title": "Tighten the metadata service on 2 server(s): `image-resizer`, `shop-node-1`",
-      "why": "version 1 or a hop limit above 1 makes the server role easier to steal. Test first, this can break apps",
+      "title": "Protect the role keys on 2 server(s): `image-resizer`, `shop-node-1`",
+      "why": "they are easy to steal through the server's metadata service (version 1 or a hop limit above 1). Test first, apps can break",
       "step": "Step 2 (On EKS, block the node's role)",
       "count": 2,
       "tab": "servers",
@@ -539,47 +539,47 @@
     {
       "what": "limit",
       "region": "all",
-      "why": "Full effective access. A Deny with no condition on every resource removes a right. Other Deny rules, conditions and permissions boundaries are only marked as a possible limit. Service control policies, session policies and most resource policies were not evaluated. AWS's policy simulator was not used."
+      "why": "What each role can really do in full. A Deny rule (a rule that blocks) with no condition, on everything, was counted. Other blocks, conditions and permissions boundaries (a set upper limit) are marked as a possible limit. Organisation-wide rules and most rules set on the items themselves were not read."
     },
     {
       "what": "limit",
       "region": "all",
-      "why": "Who can read each secret, one by one. Secret policies and encryption keys were not read."
+      "why": "Who can read each secret, one by one."
     },
     {
       "what": "limit",
       "region": "all",
-      "why": "Which services each role has really used. Step 2 of the guide shows how to check."
+      "why": "What each role has actually used. Step 2 of the guide shows how to check."
     },
     {
       "what": "limit",
       "region": "all",
-      "why": "Anything older than 90 days in CloudTrail Event history. This script also does not know how old the account is, so a short history may look quiet."
+      "why": "Anything older than 90 days in the activity log. A new account may also look quiet."
     },
     {
       "what": "limit",
       "region": "all",
-      "why": "Data events such as S3 file reads, and searches for GetSecretValue, AssumeRole and RunInstances."
+      "why": "File reads in storage (S3), and searches for reading secrets, taking a role or starting servers."
     },
     {
       "what": "limit",
       "region": "all",
-      "why": "GuardDuty findings that were archived or that happened while GuardDuty was off."
+      "why": "Threat alarms that were archived, or that happened while GuardDuty was off."
     },
     {
       "what": "limit",
       "region": "all",
-      "why": "Lambda functions and ECS tasks were not read. Their roles were not tied to internet exposure. EC2 counts as internet-facing if it has a public IP or is registered to a public classic, application or network load balancer. CloudFront, API Gateway and firewall rules were not checked."
+      "why": "Lambda and ECS (other ways AWS runs code). Only servers with a public IP or behind a public load balancer count as open to the internet. Firewall rules and API gateways were not checked."
     },
     {
       "what": "limit",
       "region": "all",
-      "why": "The pods behind a load balancer or service. They are not known without Kubernetes access."
+      "why": "Which pods (running apps) sit behind a load balancer or service."
     },
     {
       "what": "limit",
       "region": "all",
-      "why": "Inside Kubernetes. Pod roles come from EKS Pod Identity and IRSA trust rules only."
+      "why": "Anything inside Kubernetes, apart from which app uses which AWS role."
     },
     {
       "what": "limit",
@@ -589,7 +589,7 @@
     {
       "what": "limit",
       "region": "all",
-      "why": "EC2 user data, Lambda environment variables, secrets and file contents. These are never read on purpose."
+      "why": "Server start-up scripts, function settings, secret values and file contents. These are never read."
     }
   ]
 }

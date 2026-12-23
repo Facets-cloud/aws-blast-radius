@@ -8,7 +8,7 @@ import fnmatch
 import functools
 import re
 
-BOUNDARY = "a permissions boundary"
+BOUNDARY = "a permissions boundary (a set upper limit)"
 # Any one of these, on every resource, lets the holder make itself admin.
 ESCALATION = [
     "iam:AttachUserPolicy", "iam:AttachGroupPolicy", "iam:AttachRolePolicy",

@@ -78,7 +78,7 @@ def test_web_sign_in_without_a_condition_is_flagged(tmp_path):
                             "Principal": {"Federated": "accounts.example.com"}}]}
     r = with_iam(tmp_path, roles=[role("open-web", allow("sqs:GetQueueUrl", "x"),
                                        AssumeRolePolicyDocument=trust)])
-    assert "any token from accounts.example.com" in found(r, "open-web")["risks"]["web"]
+    assert "anyone who can sign in through accounts.example.com" in found(r, "open-web")["risks"]["web"]
 
 
 def test_state_bucket_respects_deny_and_not_resource(tmp_path):

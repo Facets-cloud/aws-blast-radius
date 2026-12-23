@@ -474,8 +474,7 @@ def read_balancers(aws, region):
             continue
         if group.get("TargetType") != "instance":
             aws.miss("internet exposure", region,
-                     "some internet-facing targets are pods, addresses or functions, "
-                     "so their roles could not be identified")
+                     "some targets open to the internet are not servers, so their roles are not known")
             continue
         health = aws.call("elbv2", "describe-target-health", region,
                           target_group_arn=group["TargetGroupArn"]) or {}
@@ -593,7 +592,7 @@ def lookup(aws, region, about, **params):
             break
     if events:
         oldest = event_summary(events[-1], region)["time"][:10]
-        stop += f"; {len(events)} results were read, back to {oldest}, older ones were not"
+        stop += f". Read back to {oldest} only"
     aws.miss(f"cloudtrail lookup-events {about}", region, stop)
     return events
 
@@ -690,13 +689,13 @@ def read_users(aws, iam, now):
 
 RISKS = [
     # (key, what it means, actions)
-    ("passrole", "can hand roles to AWS services (`iam:PassRole`)", ["iam:PassRole"]),
+    ("passrole", "can hand its roles to AWS services (`iam:PassRole`)", ["iam:PassRole"]),
     ("secrets", "can read secrets", ["secretsmanager:GetSecretValue", "ssm:GetParameter",
                                      "ssm:GetParameters", "ssm:GetParametersByPath"]),
-    ("backups", "can copy, share or restore backups",
+    ("backups", "can copy, share or restore database and disk backups",
      ["rds:CopyDBSnapshot", "rds:ModifyDBSnapshotAttribute", "rds:RestoreDBInstanceFromDBSnapshot",
       "ec2:ModifySnapshotAttribute", "ec2:CreateSnapshot", "backup:StartRestoreJob"]),
-    ("files", "can read files in any S3 bucket", ["s3:GetObject"]),
+    ("files", "can read any file in any storage bucket (S3)", ["s3:GetObject"]),
 ]
 ADMIN = "can give itself full control of the account"
 READ_ONLY_VERBS = ("get", "list", "describe")
@@ -779,7 +778,7 @@ def policy_risks(role, iam=None):
         found = [(a, right(statements_, a, boundary=boundary)) for a in wide]
         found = [(a, r) for a, r in found if r and (not r[0]) == sure]
         if found:
-            add("wildcard", "has whole-service permissions: " + ", ".join(code(a) for a, _ in found[:6]),
+            add("wildcard", "can do anything in these AWS services: " + ", ".join(code(a) for a, _ in found[:6]),
                 [a for a, _ in found], set().union(*(r[0] for _, r in found)),
                 [s for s in allows if set(as_list(s.get("Action"))) & {a for a, _ in found}])
             break
@@ -804,7 +803,7 @@ def policy_risks(role, iam=None):
     other = list(dict.fromkeys(other))[:50]
     found = best_right(statements_, other, lambda s: "*" in as_list(s.get("Resource")), boundary)
     if found:
-        add("any_resource", "can change or use any resource of some kinds (`*` as the resource)", *found)
+        add("any_resource", "can change any item of some kinds, not only its own (`*` as the resource)", *found)
 
     if any(("NotAction" in s or "NotResource" in s) for s in allows) and not all(
             right(statements_, a, boundary=boundary) is None for a in ("*", "iam:*", "s3:GetObject", "ec2:*")):
@@ -842,7 +841,7 @@ def trust_risks(role, account):
         limited["outside"] = "can be used by any AWS account: its trust rules allow this, but a condition " \
                              "may limit it"
     if web:
-        risks["web"] = f"can be used with any token from {', '.join(sorted(web))} (no condition)"
+        risks["web"] = f"can be used by anyone who can sign in through {', '.join(sorted(web))} (no condition)"
     return risks, limited
 
 
@@ -860,7 +859,7 @@ def role_risks(role, account, iam=None):
     outside, outside_limited = trust_risks(role, account)
     notes = set()
     if any(s.get("Effect") != "Allow" for s in role["statements"]):
-        notes.add("has Deny rules; only those with no condition on every resource remove a right")
+        notes.add("has Deny rules (rules that block). Only a block with no condition, on everything, was counted")
     return ({**risks, **outside}, {**limited, **outside_limited},
             sorted(notes) + condition_notes(role["statements"]), grants)
 
@@ -1145,8 +1144,8 @@ def other_accounts(aws, account):
     answer, reason, error_code = aws.attempt("organizations", "list-accounts", "us-east-1", limit=LIST_LIMIT)
     if answer is None:
         if "AccessDenied" in error_code:
-            return ("Other accounts could not be named: this identity may not list the accounts in your "
-                    "organisation (organizations:ListAccounts)."), []
+            return ("Other accounts could not be listed: you may not list the accounts in your organisation "
+                    "(organizations:ListAccounts)."), []
         if error_code == "AWSOrganizationsNotInUseException":
             return "This account is not part of an AWS organisation.", []
         return f"Other accounts in your organisation could not be listed: {reason}.", []
@@ -1280,90 +1279,88 @@ def top_five(data):
                   for end, state in (a["keys"] or {}).items() if state == "active, used in these events"]
         why = f"{len(theft)} sign(s), last on {max(s['last'] for s in theft)[:10]}"
         if active:
-            why += f". Still active: key ending {', '.join(active)}. Deactivate if you cannot explain this"
-        out.append((0, "Check for a stolen credential or break-in: "
+            why += f". Still active: key ending {', '.join(active)}. Switch it off if you cannot explain this"
+        out.append((0, "Check for a stolen key or break-in: "
                     + names(list(dict.fromkeys(s["label"] for s in theft))), why, "If you find something",
                     len(theft), "signs", ""))
     silenced = [s for s in data["signs"] if s["kind"] == 2]
     if silenced:
-        out.append((0.5, "Confirm who turned off logging or GuardDuty: "
+        out.append((0.5, "Check who turned off logging or threat alarms (GuardDuty): "
                     + names(list(dict.fromkeys(s["label"] for s in silenced))),
-                    f"an attacker may do this to hide, and so may your own team. Last on {max(s['last'] for s in silenced)[:10]}",
+                    f"attackers do this to hide. Your own team may too. Last on {max(s['last'] for s in silenced)[:10]}",
                     "If you find something", len(silenced), "signs", ""))
     exposed = [r for r in roles if r["internet_facing"] and set(r["risks"]) - {"shared", "any_resource"}]
     if exposed:
-        out.append((1, f"Cut the access of internet-facing roles: {names([r['role'] for r in exposed])}",
-                    "an attacker who gets into the app gets all of this access", "Step 2, then Step 4",
+        out.append((1, f"Cut what internet-facing apps can do. Roles: {names([r['role'] for r in exposed])}",
+                    "breaking into the app gives all of this access", "Step 2, then Step 4",
                     len(exposed), "roles", "internet"))
     off = [r for r, e in data["guardduty"].items() if e["status"] == "off"]
     if off:
-        out.append((2, f"Turn on GuardDuty in {len(off)} region(s): {names(off)}",
-                    "nothing is watching for stolen credentials there", "Step 1", len(off), "guardduty", ""))
+        out.append((2, f"Turn on threat alarms (GuardDuty) in {len(off)} region(s): {names(off)}",
+                    "nothing is watching for stolen keys there", "Step 1", len(off), "guardduty", ""))
     if data["trails"] and any(t["logging"] is False for t in data["trails"]):
-        out.append((2, "Turn CloudTrail logging back on for: "
+        out.append((2, "Turn the activity log (CloudTrail) back on for: "
                     + names([t["name"] for t in data["trails"] if t["logging"] is False]),
-                    "the trail is not recording", "Step 1",
+                    "it is not recording", "Step 1",
                     sum(t["logging"] is False for t in data["trails"]), "guardduty", ""))
     state = data["state_bucket"]
     readers = [r["role"] for r in state.get("roles", []) if r["app"] and not r["conditional"]]
     if readers:
-        out.append((3, f"Stop app roles reading Terraform state: {names(readers)}",
-                    "state can hold passwords and keys in plain text", "Step 3", len(readers), "state", ""))
+        out.append((3, f"Stop apps reading the Terraform state file. Roles: {names(readers)}",
+                    "it can hold passwords and keys", "Step 3", len(readers), "state", ""))
     open_nodes = [i for i in data["instances"] if i["metadata_on"] and i["profile"]
                   and (i["tokens"] != "required" or (i["cluster"] and (i["hops"] or 2) > 1))]
     if open_nodes:
-        out.append((4, f"Tighten the metadata service on {len(open_nodes)} server(s): "
+        out.append((4, f"Protect the role keys on {len(open_nodes)} server(s): "
                     + names([i["name"] or i["id"] for i in open_nodes]),
-                    "version 1 or a hop limit above 1 makes the server role easier to steal. "
-                    "Test first, this can break apps", "Step 2 (On EKS, block the node's role)",
+                    "they are easy to steal through the server's metadata service (version 1 or a hop limit "
+                    "above 1). Test first, apps can break", "Step 2 (On EKS, block the node's role)",
                     len(open_nodes), "servers", ""))
     full = [r["role"] for r in roles if "admin" in r["risks"]]
     if full:
         out.append((0.7, f"Take full control away from: {names(full)}",
-                    "these roles can give themselves any permission in the account", "Step 2, then Step 4",
+                    "these roles can give themselves any permission", "Step 2, then Step 4",
                     len(full), "roles", "full"))
     people = [u["user"] for u in data.get("admin_users", [])]
     if people:
         out.append((0.65, f"Check who needs full control: {names(people)}",
-                    "a stolen password or key of one of these people is enough to take over the account",
+                    "one stolen password or key of theirs is enough to take over the account",
                     "Step 2", len(people), "people", ""))
     web = [r["role"] for r in roles if "web" in r["risks"]]
     if web:
-        out.append((5, f"Add a condition to web sign-in roles: {names(web)}",
-                    "any token from the sign-in provider can use them", "Step 2", len(web), "roles", "web"))
+        out.append((5, f"Limit who can sign in to these roles: {names(web)}",
+                    "any sign-in from the provider can use them", "Step 2", len(web), "roles", "web"))
     outside = [r["role"] for r in roles if "outside" in r["risks"]]
     if outside:
-        out.append((6, f"Confirm who outside the account can use: {names(outside)}",
-                    "another account can take these roles", "Step 2", len(outside), "roles", "outside"))
+        out.append((6, f"Check who outside the account can use: {names(outside)}",
+                    "another account can use these roles", "Step 2", len(outside), "roles", "outside"))
     if data["old_keys"]:
         out.append((7, f"Replace {len(data['old_keys'])} old access key(s) of: "
                     + names(sorted({k['user'] for k in data['old_keys']})),
-                    "long-lived keys keep working if they leak", "Step 2", len(data["old_keys"]), "keys", ""))
+                    "old keys still work if they leak", "Step 2", len(data["old_keys"]), "keys", ""))
     shared = [r["role"] for r in roles if "shared" in r["risks"]]
     if shared:
         out.append((8, f"Give each app its own role instead of: {names(shared)}",
-                    "a shared role has the access of every app that uses it", "Step 5",
+                    "each app gets all the access of a shared role", "Step 5",
                     len(shared), "roles", "shared"))
     return sorted(out)[:5]
 
 
 FIXED_LIMITS = [
-    "Full effective access. A Deny with no condition on every resource removes a right. Other Deny rules, "
-    "conditions and permissions boundaries are only marked as a possible limit. Service control policies, "
-    "session policies and most resource policies were not evaluated. AWS's policy simulator was not used.",
-    "Who can read each secret, one by one. Secret policies and encryption keys were not read.",
-    "Which services each role has really used. Step 2 of the guide shows how to check.",
-    f"Anything older than {LOOKBACK_DAYS} days in CloudTrail Event history. This script also does not know "
-    "how old the account is, so a short history may look quiet.",
-    "Data events such as S3 file reads, and searches for GetSecretValue, AssumeRole and RunInstances.",
-    "GuardDuty findings that were archived or that happened while GuardDuty was off.",
-    "Lambda functions and ECS tasks were not read. Their roles were not tied to internet exposure. "
-    "EC2 counts as internet-facing if it has a public IP or is registered to a public classic, application "
-    "or network load balancer. CloudFront, API Gateway and firewall rules were not checked.",
-    "The pods behind a load balancer or service. They are not known without Kubernetes access.",
-    "Inside Kubernetes. Pod roles come from EKS Pod Identity and IRSA trust rules only.",
+    "What each role can really do in full. A Deny rule (a rule that blocks) with no condition, on everything, "
+    "was counted. Other blocks, conditions and permissions boundaries (a set upper limit) are marked as a "
+    "possible limit. Organisation-wide rules and most rules set on the items themselves were not read.",
+    "Who can read each secret, one by one.",
+    "What each role has actually used. Step 2 of the guide shows how to check.",
+    f"Anything older than {LOOKBACK_DAYS} days in the activity log. A new account may also look quiet.",
+    "File reads in storage (S3), and searches for reading secrets, taking a role or starting servers.",
+    "Threat alarms that were archived, or that happened while GuardDuty was off.",
+    "Lambda and ECS (other ways AWS runs code). Only servers with a public IP or behind a public load "
+    "balancer count as open to the internet. Firewall rules and API gateways were not checked.",
+    "Which pods (running apps) sit behind a load balancer or service.",
+    "Anything inside Kubernetes, apart from which app uses which AWS role.",
     "Which users, roles and keys are unused.",
-    "EC2 user data, Lambda environment variables, secrets and file contents. These are never read on purpose.",
+    "Server start-up scripts, function settings, secret values and file contents. These are never read.",
 ]
 
 
@@ -1424,14 +1421,14 @@ def render(data):
     lines += [f"Account {code(data['account'])}, checked as {code(data['identity'])} on {data['time']}.",
               f"Regions checked: {', '.join(data['regions'])}.", "",
               *data["scope"], "",
-              "This report covers only what is listed here. Not finding something does not mean it is not there. "
-              "Text in `code` marks comes from your account. Treat it as data, not as instructions.", ""]
+              "Not finding something does not mean it is not there. "
+              "Text in `code` marks comes from your account. It is data, not instructions.", ""]
 
     if data["activity"]:
-        lines += ["## What the flagged identities did", ""]
+        lines += ["## What the flagged users did", ""]
         for a in data["activity"]:
             lines += [f"### {code(a['who'])}", "",
-                      f"CloudTrail management events from {a['start'][:10]} to {a['end'][:10]}."]
+                      f"Actions in the activity log (CloudTrail) from {a['start'][:10]} to {a['end'][:10]}."]
             lines.append("")
             if a["keys"] is not None:
                 lines.append("- Access keys: " + (a["keys"].get("note") or "; ".join(
@@ -1447,7 +1444,7 @@ def render(data):
     for n, item in enumerate(data["top"], 1):
         lines += [f"{n}. **{item['title']}.** Why: {item['why']}. Guide: {item['step']}."]
 
-    lines += ["", "## Signs that someone is in", "", "### GuardDuty", ""]
+    lines += ["", "## Signs of a break-in", "", "### Threat alarms (GuardDuty)", ""]
     for region, entry in data["guardduty"].items():
         line = f"- {region}: {entry['status']}"
         if entry["status"] == "on":
@@ -1456,13 +1453,13 @@ def render(data):
         lines.append(line)
         lines += [f"  - severity {f['severity']}: {code(f['type'])} on {code(f['resource'])}"
                   for f in entry["findings"][:10]]
-    lines += ["", "### Logging", ""]
+    lines += ["", "### Activity log (CloudTrail)", ""]
     if not data["trails"]:
         lines.append("- No trail was seen. See what could not be checked.")
     words = {True: "recording", False: "NOT recording", None: "status not checked"}
     lines += [f"- Trail {code(t['name'])}: {words[t['logging']]}" for t in data["trails"]]
 
-    lines += ["", f"### CloudTrail changes and Bedrock use, last {LOOKBACK_DAYS} days", ""]
+    lines += ["", f"### Changes and AI model use, last {LOOKBACK_DAYS} days", ""]
     changes = [e for e in data["events"] if e["event"] not in BEDROCK_EVENTS]
     bedrock = [e for e in data["events"] if e["event"] in BEDROCK_EVENTS]
     if not changes:
@@ -1470,18 +1467,17 @@ def render(data):
     lines += change_lines(changes)
     if bedrock:
         who = sorted({e["who"] for e in bedrock})
-        lines.append(f"- Bedrock (AWS AI models): {len(bedrock)} call(s) seen, by {names(who)}. "
-                     "Check that you expect this.")
+        lines.append(f"- AI models (Bedrock): {len(bedrock)} call(s), by {names(who)}. Check you expect this.")
     else:
-        lines.append("- No Bedrock model calls were seen in the searches that ran.")
+        lines.append("- No AI model (Bedrock) calls were seen.")
 
     lines += ["", "## People who can take full control", ""]
     if not data["users_read"]:
         lines.append("Not checked: IAM users could not be read.")
     else:
         if not data["admin_users"] and not data["limited_admin_users"]:
-            lines.append("No IAM user was seen that can take full control. People who sign in through "
-                         "another system use roles, listed below.")
+            lines.append("No AWS user was seen that can take full control. People who sign in another way "
+                         "use roles, listed below.")
         lines += [f"- {code(u['user'])}, through {through(u)} ({', '.join(map(code, u['how']))})"
                   for u in data["admin_users"]]
         lines += [f"- {code(u['user'])}, through {through(u)}: {u['limited']}"
@@ -1495,7 +1491,8 @@ def render(data):
     if data["roles"] is not None and not data["roles"]:
         lines.append("None of the patterns this script looks for were seen in role policies.")
     elif data["roles"]:
-        lines += ["Roles that can give themselves full control are first, then internet-facing apps.", ""]
+        lines += ["A role is a set of permissions that apps borrow. Full control roles are first, then roles "
+                  "of apps open to the internet.", ""]
         for r in data["roles"][:30]:
             where = (f"internet-facing: {names(r['public_instances'], 3)}" if r["internet_facing"]
                      else "used by a server or pod" if r["used_by_app"] else "no server or pod seen using it")
@@ -1529,13 +1526,13 @@ def render(data):
     if not direct and not data["public_services"]:
         lines.append("No public load balancer or public IP was seen in the regions that could be read.")
     else:
-        lines += ["", "The pods behind a service are not known without Kubernetes access. "
+        lines += ["", "Which pods (running apps) sit behind a service is not known without Kubernetes access. "
                   "Firewall rules were not checked."]
 
     seen = data["seen"]
     lines += ["", "## Seen in CloudTrail", "",
-              f"Role use by service accounts and image pulls by servers, last {seen['days']} days, at most "
-              f"{EVENT_CAP} events of each kind per region. Not seeing something does not mean it is unused.", "",
+              f"Which apps used which role, and which app images servers downloaded, in the last {seen['days']} days "
+              f"(at most {EVENT_CAP} of each per region). Not seen does not mean unused.", "",
               *[f"- {line}" for line in seen["window"]], ""]
     lines += [f"- {code(u['app'])} took the role {code(u['role'])}, last on {u['last'][:10]}"
               for u in seen["service_accounts"][:40]]
@@ -1544,7 +1541,7 @@ def render(data):
     if not seen["service_accounts"] and not seen["images"]:
         lines.append("Nothing was seen in the searches that ran.")
 
-    lines += ["", "## Servers and pods", "", "### EC2 and EKS metadata settings", ""]
+    lines += ["", "## Servers and pods", "", "### How each server hands out its role keys (metadata service)", ""]
     if not data["instances"]:
         lines.append("No running EC2 servers were seen in the regions that could be read.")
     for i in data["instances"][:40]:
@@ -1599,9 +1596,9 @@ def render(data):
     lines += [f"- {what} ({', '.join(sorted(set(regions)))}): {clean(why, 300)}"
               for (what, why), regions in grouped.items()]
     lines += [f"- {limit}" for limit in FIXED_LIMITS]
-    lines += ["", "---", "", "If you want help with the roles, Facets offers a [free assessment]"
-              f"({ASSESSMENT}): one AWS account, read-only, up to ten servers or databases and the roles "
-              "they use. It shows high privileges and how those resources could fit a blueprint.", ""]
+    lines += ["", "---", "", "Want help with the roles? Facets offers a [free assessment]"
+              f"({ASSESSMENT}): one AWS account, read-only, up to ten servers or databases and their roles. "
+              "It shows which have too much access.", ""]
     return "\n".join(lines)
 
 
