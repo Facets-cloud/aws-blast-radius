@@ -7,7 +7,7 @@
 
 Possible break-in: 2 signs, newest 2 days old. A key is still active. Changed since 2026-12-13 (7 days before the first sign) or by a flagged identity or address: 1 new sign-in password, 1 new user, 1 new access key. 1 older change is in Activity. The attacker may have been in earlier than the first sign.
 
-If you cannot explain them, follow [If you find something](https://facets.cloud/blog/reduce-aws-blast-radius#if-you-find-something). This script changed nothing.
+If you cannot explain them, follow [If you find something](https://facets.cloud/blog/reduce-aws-blast-radius?utm_source=aws-blast-radius&utm_medium=report#if-you-find-something). This script changed nothing.
 
 Account `111122223333`, checked as `arn:aws:sts::111122223333:assumed-role/deploy-admin/sam` on 2026-12-22 12:00 UTC.
 Regions checked: eu-west-1, us-east-1.
@@ -179,4 +179,4 @@ The bucket policy also allows reads by:
 
 ---
 
-Want help with the roles? Facets offers a [free assessment](https://facets.cloud/assessment/cloud-security-blueprint): one AWS account, read-only, up to ten servers or databases and their roles. It shows which have too much access.
+Want help with the roles? Facets offers a [free assessment](https://facets.cloud/assessment/cloud-security-blueprint?utm_source=aws-blast-radius&utm_medium=report): one AWS account, read-only, up to ten servers or databases and their roles. It shows which have too much access.

@@ -128,4 +128,4 @@ The bucket policy also allows reads by:
 
 ---
 
-Want help with the roles? Facets offers a [free assessment](https://facets.cloud/assessment/cloud-security-blueprint): one AWS account, read-only, up to ten servers or databases and their roles. It shows which have too much access.
+Want help with the roles? Facets offers a [free assessment](https://facets.cloud/assessment/cloud-security-blueprint?utm_source=aws-blast-radius&utm_medium=report): one AWS account, read-only, up to ten servers or databases and their roles. It shows which have too much access.

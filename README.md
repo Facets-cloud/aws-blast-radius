@@ -61,6 +61,7 @@ It also lists what it could not check. A short report does not mean the account 
 ## Who sees your data
 
 - The script runs on your machine and writes `report.html`, `report.md` and `report.json` there, readable only by you. Nothing is sent to Facets and there is no telemetry.
+- The report links to our guide and our free assessment. If you click one, the address tells our website that you came from a report. It is the same for everyone and holds nothing about you or your account.
 - **If an AI tool runs it for you, that tool reads your role names and findings.** They go to the company that runs the model. If you do not want that, run the script yourself (below).
 - The report lists weak spots. Keep it private.
 
