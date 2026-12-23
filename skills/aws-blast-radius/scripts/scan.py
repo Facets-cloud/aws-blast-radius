@@ -56,8 +56,10 @@ ALLOWED = {
     ("organizations", "list-accounts"): "organizations:ListAccounts",
 }
 
-GUIDE = "https://facets.cloud/blog/reduce-aws-blast-radius"
-ASSESSMENT = "https://facets.cloud/assessment/cloud-security-blueprint"
+# The same fixed tag for everyone. It only says the visit came from a report.
+LINK_TAG = "?utm_source=aws-blast-radius&utm_medium=report"
+GUIDE = "https://facets.cloud/blog/reduce-aws-blast-radius" + LINK_TAG
+ASSESSMENT = "https://facets.cloud/assessment/cloud-security-blueprint" + LINK_TAG
 OLD_KEY_DAYS = 90
 LOOKBACK_DAYS = dashboard.LOOKBACK_DAYS
 SEEN_DAYS = 7  # role use and image pulls are very frequent, so only the last week is read
