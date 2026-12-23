@@ -16,10 +16,29 @@ if os.environ.get("FAKE_AWS_LOG"):
 with open(os.environ["FAKE_AWS_FIXTURE"]) as f:
     data = json.load(f)
 
+# The real CLI wants these as arguments, even when --cli-input-json carries them.
+REQUIRED = {
+    "elb describe-tags": ["--load-balancer-names"], "elbv2 describe-tags": ["--resource-arns"],
+    "elbv2 describe-target-health": ["--target-group-arn"],
+    "iam get-policy": ["--policy-arn"], "iam get-policy-version": ["--policy-arn", "--version-id"],
+    "cloudtrail get-trail-status": ["--name"], "guardduty get-detector": ["--detector-id"],
+    "guardduty list-findings": ["--detector-id"], "guardduty get-findings": ["--detector-id", "--finding-ids"],
+    "eks list-nodegroups": ["--cluster-name"], "eks describe-nodegroup": ["--cluster-name", "--nodegroup-name"],
+    "eks list-pod-identity-associations": ["--cluster-name"],
+    "eks describe-pod-identity-association": ["--cluster-name", "--association-id"],
+    "s3api get-bucket-policy": ["--bucket"],
+}
+missing = [name for name in REQUIRED.get(f"{service} {op}", []) if name not in opts]
+if missing:
+    sys.stderr.write("aws: [ERROR]: An error occurred (ParamValidation): the following arguments are required: "
+                     f"{', '.join(missing)}\n")
+    sys.exit(252)
+
 region = opts.get("--region", "")
 value = ""
 for name in ("--lookup-attributes", "--user-name", "--association-id", "--nodegroup-name",
-             "--cluster-name", "--name", "--target-group-arn", "--load-balancer-arn", "--policy-arn"):
+             "--cluster-name", "--name", "--target-group-arn", "--load-balancer-arn", "--policy-arn",
+             "--load-balancer-names", "--resource-arns"):
     if name in opts:
         value = opts[name].rsplit("AttributeValue=", 1)[-1]
         break

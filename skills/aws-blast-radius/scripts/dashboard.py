@@ -200,6 +200,7 @@ def page_data(data, guide):
         "servers": data.get("instances", []),
         "workloads": data.get("workloads", []),
         "seen_days": data.get("seen", {}).get("days"),
+        "seen_window": data.get("seen", {}).get("window", []),
         "missed": missed,
         "limits": [plain(i["why"]) for i in data.get("not_checked", []) if i["what"] == "limit"],
     }

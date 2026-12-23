@@ -112,3 +112,19 @@ def test_cloudtrail_shows_which_service_account_took_which_role_and_what_a_serve
     assert workloads["legacy-web"]["images"] == ["shop/web:v7"]
     said = section(r.md, "Seen in CloudTrail")
     assert "last 7 days" in said and "pay/batch" in said and "shop/web:v7" in said and "other/thing" not in said
+
+
+def test_a_search_cut_short_says_how_far_back_it_reached(tmp_path):
+    role_arn = f"arn:aws:iam::{ACCOUNT}:role/pay-worker"
+    one = trail("AssumeRoleWithWebIdentity", "2026-12-23T06:00:00Z",
+                {"userName": "system:serviceaccount:pay:worker"}, {"roleArn": role_arn})
+    data = json.loads(account(tmp_path).read_text())
+    data["cloudtrail lookup-events us-east-1 AssumeRoleWithWebIdentity"] = {"Events": [one], "NextToken": "more"}
+    path = tmp_path / "busy.json"
+    path.write_text(json.dumps(data))
+    r = run(tmp_path, path)
+    assert r.returncode == 0, r.stderr
+    said = section(r.md, "Seen in CloudTrail")
+    assert "Role use: only back to 2026-12-23 06:00 UTC, not the full 7 days (us-east-1)" in said
+    assert "Image pulls: the full 7 days" in said
+    assert "only back to 2026-12-23 06:00 UTC" in (tmp_path / "out" / "report.html").read_text()

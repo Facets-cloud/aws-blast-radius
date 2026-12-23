@@ -1,7 +1,7 @@
 {
   "account": "111122223333",
   "identity": "arn:aws:sts::111122223333:assumed-role/deploy-admin/sam",
-  "time": "2026-12-23 08:50 UTC",
+  "time": "2026-12-23 09:09 UTC",
   "regions": [
     "eu-west-1",
     "us-east-1"
@@ -450,6 +450,10 @@
   "public_services": [],
   "seen": {
     "days": 7,
+    "window": [
+      "Role use: the full 7 days.",
+      "Image pulls: the full 7 days."
+    ],
     "images": {},
     "service_accounts": []
   },

@@ -226,7 +226,8 @@ function workloadsPanel() {
       + "Kubernetes access. Lambda and ECS were not read."),
     D.seen_days ? soft("The \"Seen\" column comes from CloudTrail for the last " + D.seen_days + " days only: "
       + "service accounts taking a role, and images that running servers pulled. Empty does not mean unused. "
-      + "See Not checked for any search that was cut short.") : null,
+      + "How far back each search reached:") : null,
+    D.seen_window.length ? list(D.seen_window) : null,
     table({
       rows: () => D.workloads,
       search: w => [w.app, w.type, w.role, w.exposed, canDo(w), w.seen, ...(w.images || [])].join(" "),

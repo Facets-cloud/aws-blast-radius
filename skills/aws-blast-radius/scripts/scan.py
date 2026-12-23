@@ -414,14 +414,16 @@ def show_write_ability(writes):
 
 # ---------------------------------------------------------------- collectors
 
-def balancer_tags(aws, service, region, asked, field, items):
-    """Tags of the load balancers, 20 at a time (the most AWS accepts): {name or ARN: {key: value}}."""
+def balancer_tags(aws, service, region, argument, field, items):
+    """Tags of the load balancers: {name or ARN: {key: value}}.
+
+    One per call. The AWS CLI wants the name as a real argument, not inside --cli-input-json.
+    """
     found = {}
-    for start in range(0, len(items), 20):
-        answer = aws.call(service, "describe-tags", region,
-                          cli_input_json=json.dumps({asked: items[start:start + 20]})) or {}
-        for item in answer.get("TagDescriptions", []):
-            found[item.get(field)] = {t["Key"]: t.get("Value", "") for t in item.get("Tags", [])}
+    for item in items:
+        answer = aws.call(service, "describe-tags", region, **{argument: item}) or {}
+        for described in answer.get("TagDescriptions", []):
+            found[described.get(field)] = {t["Key"]: t.get("Value", "") for t in described.get("Tags", [])}
     return found
 
 
@@ -440,7 +442,7 @@ def public_entry(name, kind, region, tags, ports):
 def read_classic_balancers(aws, region):
     answer = aws.call("elb", "describe-load-balancers", region, limit=LIST_LIMIT) or {}
     public = [b for b in answer.get("LoadBalancerDescriptions", []) if b.get("Scheme") == "internet-facing"]
-    tags = balancer_tags(aws, "elb", region, "LoadBalancerNames", "LoadBalancerName",
+    tags = balancer_tags(aws, "elb", region, "load_balancer_names", "LoadBalancerName",
                          [b["LoadBalancerName"] for b in public])
     found = []
     for b in public:
@@ -458,7 +460,7 @@ def read_balancers(aws, region):
               if b.get("Scheme") == "internet-facing"}
     if not public:
         return []
-    tags = balancer_tags(aws, "elbv2", region, "ResourceArns", "ResourceArn", list(public))
+    tags = balancer_tags(aws, "elbv2", region, "resource_arns", "ResourceArn", list(public))
     found = {}
     for arn, b in public.items():
         listeners = aws.call("elbv2", "describe-listeners", region, load_balancer_arn=arn) or {}
@@ -932,12 +934,34 @@ def assess_roles(iam, account, instances, pod_roles):
 
 # ---------------------------------------------------------------- seen in CloudTrail
 
-def cloudtrail_records(aws, region, name, start):
-    """The records of one event name that succeeded."""
+def cloudtrail_records(aws, region, name, start, reached):
+    """The records of one event name that succeeded. Notes in reached if the search did not get to start."""
+    misses = len(aws.not_checked)
     found = lookup(aws, region, name, start_time=start,
                    lookup_attributes=f"AttributeKey=EventName,AttributeValue={name}")
     records = [json.loads(e.get("CloudTrailEvent") or "{}") for e in found]
+    if len(aws.not_checked) > misses:
+        if records:
+            reached["cut"][region] = records[-1].get("eventTime", "")
+        else:
+            reached["failed"].append(region)
     return [r for r in records if not r.get("errorCode")]
+
+
+def when(stamp):
+    return clean(stamp)[:16].replace("T", " ") + " UTC"
+
+
+def window_line(label, reached):
+    """How far back one kind of search really got, over all regions."""
+    parts = []
+    if reached["cut"]:
+        # Complete only from the latest point any region stopped at.
+        parts.append(f"only back to {when(max(reached['cut'].values()))}, not the full {SEEN_DAYS} days "
+                     f"({', '.join(sorted(reached['cut']))})")
+    if reached["failed"]:
+        parts.append(f"could not be searched in {', '.join(reached['failed'])}")
+    return f"{label}: {'; '.join(parts) or f'the full {SEEN_DAYS} days'}."
 
 
 def note_role_use(found, record, account):
@@ -966,13 +990,17 @@ def read_seen(aws, regions, account, instances, now):
     start = (now - datetime.timedelta(days=SEEN_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     used, images = {}, {}
     ids = {i["id"] for i in instances}
+    roles_reached, images_reached = {"cut": {}, "failed": []}, {"cut": {}, "failed": []}
     for region in sorted(set(regions) | {"us-east-1"}):
         progress(f"Searching CloudTrail for role use and image pulls: {region}")
-        for record in cloudtrail_records(aws, region, "AssumeRoleWithWebIdentity", start):
+        for record in cloudtrail_records(aws, region, "AssumeRoleWithWebIdentity", start, roles_reached):
             note_role_use(used, record, account)
-        for record in cloudtrail_records(aws, region, "BatchGetImage", start) if ids else []:
+        for record in (cloudtrail_records(aws, region, "BatchGetImage", start, images_reached) if ids else []):
             note_image_pull(images, record, ids)
-    return {"days": SEEN_DAYS, "images": images,
+    window = [window_line("Role use", roles_reached),
+              window_line("Image pulls", images_reached) if ids
+              else "Image pulls: not searched, no running server was seen."]
+    return {"days": SEEN_DAYS, "window": window, "images": images,
             "service_accounts": [{"app": app, "role": role, "last": last}
                                  for (app, role), last in sorted(used.items())]}
 
@@ -1507,7 +1535,8 @@ def render(data):
     seen = data["seen"]
     lines += ["", "## Seen in CloudTrail", "",
               f"Role use by service accounts and image pulls by servers, last {seen['days']} days, at most "
-              f"{EVENT_CAP} events of each kind per region. Not seeing something does not mean it is unused.", ""]
+              f"{EVENT_CAP} events of each kind per region. Not seeing something does not mean it is unused.", "",
+              *[f"- {line}" for line in seen["window"]], ""]
     lines += [f"- {code(u['app'])} took the role {code(u['role'])}, last on {u['last'][:10]}"
               for u in seen["service_accounts"][:40]]
     lines += [f"- server {code(instance)} pulled {names(images_, 5)}"
