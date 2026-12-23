@@ -65,11 +65,12 @@ def test_public_services_are_named_and_a_classic_balancer_counts(tmp_path):
 
 
 @browser
-def test_workloads_tab_lists_apps_and_their_roles(tmp_path):
+def test_reachable_tab_lists_server_groups_and_apps_with_their_roles(tmp_path):
     run(tmp_path, account(tmp_path))
     shown = dom(tmp_path / "out" / "report.html", tmp_path / "profile")
-    assert 'data-tab="workloads"' in shown
-    assert shown.count('class="workload-row"') == 4
+    assert 'data-tab="reach"' in shown and "legacy-web" in shown
+    # The server row is a server group now; the apps table holds the other three.
+    assert shown.count('class="workload-row"') == 3
     assert "pay/worker" in shown and "pay-worker" in shown
 
 

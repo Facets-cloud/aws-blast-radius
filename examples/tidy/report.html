@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-ViV19OzyzaEkiLgrayVz6HAVM1TPbBQ/uoaPHQRhZrY='; script-src 'sha256-KmSwY0+140XL2QYf/SU2o5/jxp4wSSs+5pgUWtBqpAk='; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-ojjtBmwy2bfow2fwkYqdJkbduebxc4QKuDZlXkIQQqA='; script-src 'sha256-XVbLzmUGJnYrCa4BgxVGKmwAJYRfQK7fg7gw+Gt5s7c='; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>AWS blast radius check (private)</title>
@@ -21,9 +21,9 @@
 body { margin: 0; background: var(--page); color: var(--ink);
   font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow-wrap: break-word; }
 main { max-width: 1200px; margin: 0 auto; padding: 20px 24px 64px; }
-h1 { font-size: 24px; line-height: 1.3; margin: 6px 0 14px; max-width: 46em; }
-h2 { font-size: 18px; margin: 28px 0 10px; }
-h3 { font-size: 15px; margin: 14px 0 6px; }
+h1 { font-size: 20px; line-height: 1.3; margin: 0; }
+h2 { font-size: 18px; margin: 14px 0 8px; }
+h3 { font-size: 15px; margin: 14px 0 6px; scroll-margin-top: 64px; }
 p { margin: 6px 0; }
 ul { margin: 4px 0; padding-left: 20px; }
 a { color: var(--accent); }
@@ -34,29 +34,31 @@ button, input, select { font: inherit; color: inherit; background: var(--surface
 button { cursor: pointer; }
 button:hover { border-color: var(--accent); }
 
-.tiles { display: grid; grid-template-columns: repeat(7, 1fr); gap: 1px; background: var(--line);
-  border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-.tile { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start;
-  border: 0; border-radius: 0; padding: 10px 12px; text-align: left; overflow-wrap: normal; }
-.tile .n { font-size: 30px; font-weight: 650; line-height: 1.15; }
-.tile .label { font-size: 13px; line-height: 1.3; }
-.tile .note { font-size: 12px; color: var(--soft); line-height: 1.3; }
-.tile.alarm { background: var(--alarm-wash); }
-.tile.alarm .n, .mark { color: var(--alarm); }
+.mark { color: var(--alarm); }
 .mark { font-weight: 650; }
 
-.top { list-style: none; margin: 0; padding: 0; background: var(--surface);
+header { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: baseline; justify-content: space-between; }
+.breakin { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; margin: 10px 0 0;
+  padding: 6px 14px; border: 1px solid var(--line); border-radius: 8px; }
+.breakin.quiet { color: var(--soft); }
+.breakin.red { background: var(--alarm-wash); border-color: var(--alarm); }
+.breakin.red p { color: var(--alarm); font-weight: 650; }
+.go { display: flex; gap: 6px; justify-content: flex-end; white-space: nowrap; }
+.actions { list-style: none; margin: 0; padding: 0; background: var(--surface);
   border: 1px solid var(--line); border-radius: 8px; }
-.top li { display: grid; grid-template-columns: 24px 1fr auto; gap: 10px; padding: 9px 14px;
+.actions > li { display: grid; grid-template-columns: 22px 17em 1fr auto; gap: 4px 12px; padding: 8px 14px;
   border-top: 1px solid var(--line); align-items: center; }
-.top li:first-child { border-top: 0; }
-.top .rank { font-weight: 650; }
-.top .title { font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
-  overflow: hidden; }
-.top .go { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; white-space: nowrap; }
+.actions > li:first-child { border-top: 0; }
+.actions .rank { font-weight: 650; }
+.actions .why { min-width: 0; overflow-wrap: anywhere; }
+.drawer { grid-column: 1 / -1; min-width: 0; overflow-wrap: anywhere; }
+.drawer[hidden] { display: none; }
+.how li { margin: 3px 0; }
 
-.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 28px 0 0; padding: 8px 0;
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 22px 0 10px; padding: 8px 0;
   border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--page); z-index: 1; }
+/* A short tab must not make the page jump. */
+.panels { min-height: 100vh; }
 .tabs button[aria-selected="true"], .chips button[aria-pressed="true"] {
   background: var(--ink); color: var(--page); border-color: var(--ink); }
 .panel[hidden] { display: none; }
@@ -77,28 +79,20 @@ tr.group-row > td:first-child { font-weight: 600; }
 .open[aria-expanded="true"]::before { content: "\25BE  "; }
 .nowrap { white-space: nowrap; }
 .events { min-width: min(16em, 60vw); }
-.top li > div, .box, .cell { min-width: 0; overflow-wrap: anywhere; }
+.box { min-width: 0; overflow-wrap: anywhere; }
 details > summary { cursor: pointer; color: var(--accent); }
 
 .box { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px;
   margin: 0 0 14px; }
 .box.alarm { border-left: 4px solid var(--alarm); }
-.box.scope { padding: 6px 14px; font-size: 14px; }
-.scope p { margin: 1px 0; }
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
-.cell { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
-.cell.off { border-style: dashed; border-width: 2px; }
-
-@media (max-width: 1000px) {
-  .tiles { grid-template-columns: repeat(4, 1fr); }
-  .tile:last-child { grid-column: span 2; }
-}
 @media (max-width: 620px) {
   main { padding: 14px 12px 48px; }
-  h1 { font-size: 20px; }
-  .tiles { grid-template-columns: repeat(2, 1fr); }
-  .top li { grid-template-columns: 18px 1fr; }
-  .top .go { grid-column: 2; flex-direction: row; justify-content: flex-start; align-items: center; gap: 10px; }
+  h1 { font-size: 17px; }
+  .breakin { grid-template-columns: 1fr; }
+  .actions > li { grid-template-columns: 16px 1fr; padding: 7px 10px; gap: 2px 8px; }
+  .actions .why, .actions .go { grid-column: 2; }
+  .breakin .go, .actions .go { justify-content: flex-start; }
+  .tabs button { padding: 4px 8px; }
   .tabs { position: static; }
   table, tbody, tr, td { display: block; width: 100%; }
   thead { display: none; }
@@ -109,15 +103,15 @@ details > summary { cursor: pointer; color: var(--accent); }
 @media print {
   details > summary { display: none; }
   :root { --page: #fff; --surface: #fff; --ink: #000; --soft: #333; --line: #999; --alarm: #900; }
-  .tabs, .chips, .controls, .pager, .top button { display: none; }
+  .tabs, .chips, .controls, .pager, .go, header button { display: none; }
   .panel[hidden] { display: block; }
-  .top .title { display: block; }
+  .panels { min-height: 0; }
 }
 </style>
 </head>
 <body>
 <div id="app"><noscript>This page needs JavaScript. Read report.md instead.</noscript></div>
-<script type="application/json" id="data">{"account": "111122223333", "identity": "arn:aws:sts::111122223333:assumed-role/security-audit/priya", "time": "2026-12-22 12:00 UTC", "regions": ["eu-west-1", "us-east-1"], "guide": "https://facets.cloud/blog/reduce-aws-blast-radius", "scope": ["Only account 111122223333 was checked.", "AWS listed no other account in your organisation.", "No EKS clusters were found in the regions checked."], "others": [], "verdict": "The checks that ran saw no sign of a break-in and nothing with full control. 1 thing was not checked.", "age": null, "tiles": [{"id": "signs", "n": 0, "label": "Signs of a break-in", "note": "in the checks that ran", "tab": "signs", "filter": "", "alarm": false}, {"id": "full", "n": 0, "label": "Roles with full control", "note": "", "tab": "roles", "filter": "full", "alarm": false}, {"id": "people", "n": 0, "label": "People with full control", "note": "", "tab": "people", "filter": "", "alarm": false}, {"id": "outside", "n": 0, "label": "Roles outside accounts can use", "note": "", "tab": "roles", "filter": "outside", "alarm": false}, {"id": "keys", "n": 0, "label": "Access keys over 90 days old", "note": "", "tab": "keys", "filter": "", "alarm": false}, {"id": "guardduty", "n": 0, "label": "Regions with GuardDuty off", "note": "2 of 2 on", "tab": "guardduty", "filter": "", "alarm": false}, {"id": "missed", "n": 1, "label": "Things not checked", "note": "", "tab": "missed", "filter": "", "alarm": false}], "top": [], "signs": [], "identities": [], "kinds": [{"key": "admin", "label": "Full control", "these": "can take full control"}, {"key": "web", "label": "Any web sign-in token", "these": "can be used with any web sign-in token"}, {"key": "outside", "label": "Used from outside the account", "these": "can be used from outside the account"}, {"key": "passrole", "label": "Hand roles to services", "these": "can hand roles to AWS services"}, {"key": "files", "label": "Read any S3 file", "these": "can read files in any S3 bucket"}, {"key": "secrets", "label": "Read secrets", "these": "can read secrets"}, {"key": "secret_named", "label": "Read named secrets only", "these": "can read named secrets"}, {"key": "backups", "label": "Copy or restore backups", "these": "can copy or restore backups"}, {"key": "except", "label": "Everything except a list", "these": "allow everything except a list"}, {"key": "wildcard", "label": "All actions of some services", "these": "have all actions of some services"}, {"key": "shared", "label": "Shared by apps", "these": "are shared by several apps"}, {"key": "any_resource", "label": "Change any resource of some kinds", "these": "can change any resource of some kinds"}], "roles": [], "roles_read": "all", "people": [], "keys": [], "guardduty": [{"region": "eu-west-1", "status": "on", "findings": []}, {"region": "us-east-1", "status": "on", "findings": []}], "trails": [{"name": "org-trail", "logging": true}], "changes": [], "state": {"status": "checked", "bucket": "acme-terraform-state", "roles": [{"role": "terraform-pipeline", "app": false, "conditional": false, "limited": []}], "users": [], "limited_users": [], "bucket_policy": []}, "servers": [{"id": "i-0aaa", "region": "us-east-1", "name": "orders-api", "cluster": "", "group": "orders-api", "profile": "orders-api", "public_ip": false, "metadata_on": true, "tokens": "required", "hops": 1, "balancers": [], "public": false, "role": "orders-api"}], "workloads": [{"app": "orders-api", "type": "EC2 servers", "role": "orders-api", "exposed": "No public IP or public load balancer seen", "seen": "", "images": []}], "seen_days": 7, "seen_window": ["Role use: the full 7 days.", "Image pulls: the full 7 days."], "missed": [{"what": "whole region", "why": "region is not enabled for this account", "regions": ["ap-east-1"]}], "limits": ["Full effective access. A Deny with no condition on every resource removes a right. Other Deny rules, conditions and permissions boundaries are only marked as a possible limit. Service control policies, session policies and most resource policies were not evaluated. AWS's policy simulator was not used.", "Who can read each secret, one by one. Secret policies and encryption keys were not read.", "Which services each role has really used. Step 2 of the guide shows how to check.", "Anything older than 90 days in CloudTrail Event history. This script also does not know how old the account is, so a short history may look quiet.", "Data events such as S3 file reads, and searches for GetSecretValue, AssumeRole and RunInstances.", "GuardDuty findings that were archived or that happened while GuardDuty was off.", "Lambda functions and ECS tasks were not read. Their roles were not tied to internet exposure. EC2 counts as internet-facing if it has a public IP or is registered to a public classic, application or network load balancer. CloudFront, API Gateway and firewall rules were not checked.", "The pods behind a load balancer or service. They are not known without Kubernetes access.", "Inside Kubernetes. Pod roles come from EKS Pod Identity and IRSA trust rules only.", "Which users, roles and keys are unused.", "EC2 user data, Lambda environment variables, secrets and file contents. These are never read on purpose."]}</script>
+<script type="application/json" id="data">{"account": "111122223333", "identity": "arn:aws:sts::111122223333:assumed-role/security-audit/priya", "time": "2026-12-22 12:00 UTC", "regions": ["eu-west-1", "us-east-1"], "guide": "https://facets.cloud/blog/reduce-aws-blast-radius", "scope": ["Only account 111122223333 was checked.", "AWS listed no other account in your organisation.", "No EKS clusters were found in the regions checked."], "others": [], "gaps": [], "breakin": {"state": "none", "text": "The checks that ran saw no sign of a break-in. One can happen without a sign.", "how": []}, "actions": [], "signs": [], "identities": [], "kinds": [{"key": "admin", "label": "Full control", "these": "can take full control"}, {"key": "web", "label": "Any web sign-in token", "these": "can be used with any web sign-in token"}, {"key": "outside", "label": "Used from outside the account", "these": "can be used from outside the account"}, {"key": "passrole", "label": "Hand roles to services", "these": "can hand roles to AWS services"}, {"key": "files", "label": "Read any S3 file", "these": "can read files in any S3 bucket"}, {"key": "secrets", "label": "Read secrets", "these": "can read secrets"}, {"key": "secret_named", "label": "Read named secrets only", "these": "can read named secrets"}, {"key": "backups", "label": "Copy or restore backups", "these": "can copy or restore backups"}, {"key": "except", "label": "Everything except a list", "these": "allow everything except a list"}, {"key": "wildcard", "label": "All actions of some services", "these": "have all actions of some services"}, {"key": "shared", "label": "Shared by apps", "these": "are shared by several apps"}, {"key": "any_resource", "label": "Change any resource of some kinds", "these": "can change any resource of some kinds"}], "roles": [], "roles_read": "all", "people": [], "keys": [], "guardduty": [{"region": "eu-west-1", "status": "on", "findings": []}, {"region": "us-east-1", "status": "on", "findings": []}], "trails": [{"name": "org-trail", "logging": true}], "changes": [], "state": {"status": "checked", "bucket": "acme-terraform-state", "roles": [{"role": "terraform-pipeline", "app": false, "conditional": false, "limited": []}], "users": [], "limited_users": [], "bucket_policy": []}, "servers": [{"id": "i-0aaa", "region": "us-east-1", "name": "orders-api", "cluster": "", "group": "orders-api", "profile": "orders-api", "public_ip": false, "metadata_on": true, "tokens": "required", "hops": 1, "balancers": [], "public": false, "role": "orders-api"}], "workloads": [{"app": "orders-api", "type": "EC2 servers", "role": "orders-api", "exposed": "No public IP or public load balancer seen", "seen": "", "images": []}], "seen_days": 7, "seen_window": ["Role use: the full 7 days.", "Image pulls: the full 7 days."], "missed": [], "switched_off": ["ap-east-1"], "limits": ["Full effective access. A Deny with no condition on every resource removes a right. Other Deny rules, conditions and permissions boundaries are only marked as a possible limit. Service control policies, session policies and most resource policies were not evaluated. AWS's policy simulator was not used.", "Who can read each secret, one by one. Secret policies and encryption keys were not read.", "Which services each role has really used. Step 2 of the guide shows how to check.", "Anything older than 90 days in CloudTrail Event history. This script also does not know how old the account is, so a short history may look quiet.", "Data events such as S3 file reads, and searches for GetSecretValue, AssumeRole and RunInstances.", "GuardDuty findings that were archived or that happened while GuardDuty was off.", "Lambda functions and ECS tasks were not read. Their roles were not tied to internet exposure. EC2 counts as internet-facing if it has a public IP or is registered to a public classic, application or network load balancer. CloudFront, API Gateway and firewall rules were not checked.", "The pods behind a load balancer or service. They are not known without Kubernetes access.", "Inside Kubernetes. Pod roles come from EKS Pod Identity and IRSA trust rules only.", "Which users, roles and keys are unused.", "EC2 user data, Lambda environment variables, secrets and file contents. These are never read on purpose."]}</script>
 <script>"use strict";
 // Everything from the AWS account is written with textContent (through el), never as HTML.
 const D = JSON.parse(document.getElementById("data").textContent);
@@ -228,12 +222,12 @@ let roleFilter = "all";
 
 function nextStep(r) {
   const steps = [];
-  if ("admin" in r.can) steps.push("Find what it really uses (guide step 2), then replace full control with only that (step 4).");
+  if ("admin" in r.can) steps.push("Find what it really uses, then replace full control with only that.");
   if ("admin" in r.limited) steps.push("Check whether the limit really stops it from taking full control.");
   if ("web" in r.can) steps.push("Add a condition to its trust rules that names who may sign in.");
   if ("outside" in r.can || "outside" in r.limited) steps.push("Confirm you know the outside account and still need it.");
-  if ("shared" in r.can) steps.push("Give each app its own role (guide step 5).");
-  if (!steps.length) steps.push("Check what it really uses and remove the rest (guide step 2).");
+  if ("shared" in r.can) steps.push("Give each app its own role.");
+  if (!steps.length) steps.push("Check what it really uses and remove the rest.");
   return steps;
 }
 
@@ -266,113 +260,7 @@ function roleDetail(r) {
     el("h3", null, "Next step"), list(nextStep(r)));
 }
 
-// Roles that read the same are shown as one row that opens.
-function groups(rows) {
-  const found = new Map();
-  rows.forEach(r => {
-    const key = [Object.keys(r.can).sort(), Object.keys(r.limited).sort(), usedBy(r)].join("|");
-    if (!found.has(key)) found.set(key, []);
-    found.get(key).push(r);
-  });
-  return [...found.entries()].map(([key, roles]) => ({ key, roles }));
-}
-
-function groupTitle(g) {
-  if (g.roles.length === 1) return g.roles[0].name;
-  const r = g.roles[0];
-  const main = D.kinds.find(k => k.key in r.can);
-  const what = main ? main.these
-    : "admin" in r.limited ? "may be able to take full control" : "have access that may be limited";
-  return g.roles.length + " roles " + what;
-}
-
-function roleColumns(name) {
-  return [
-    column("Role", name, r => (r.name || "").toLowerCase()),
-    column("What it can do", words),
-    column("Used by", usedBy),
-  ];
-}
-
-function rolesPanel() {
-  const chips = el("div", { class: "chips", role: "group", "aria-label": "Filter roles" });
-  const shown = () => D.roles.filter(roleFilters.find(f => f[0] === roleFilter)[2]);
-  const view = table({
-    rows: () => groups(shown()),
-    key: g => g.key,
-    search: g => g.roles.map(r => r.name + " " + words(r) + " " + r.apps.join(" ")).join(" "),
-    empty: D.roles.length ? "Nothing matches." : "No role was flagged. This does not mean there is no risk.",
-    rowClass: g => g.roles.length === 1 ? "role-row" : "group-row",
-    columns: [
-      column("Role or group of roles", groupTitle, g => g.roles.length),
-      column("What it can do", g => words(g.roles[0])),
-      column("Used by", g => usedBy(g.roles[0])),
-    ],
-    detail: g => g.roles.length === 1 ? roleDetail(g.roles[0]) : table({
-      rows: () => g.roles,
-      key: r => r.name,
-      search: r => r.name + " " + r.apps.join(" "),
-      rowClass: () => "role-row",
-      columns: roleColumns(r => r.name),
-      detail: roleDetail,
-    }),
-  });
-  function drawChips() {
-    const focused = focusIndex(chips);
-    chips.replaceChildren(...roleFilters.map(([id, text, test]) => button(
-      text + " (" + D.roles.filter(test).length + ")",
-      () => { setRoleFilter(id); }, { "aria-pressed": String(roleFilter === id) })));
-    focusAgain(chips, focused);
-  }
-  setRoleFilter = id => {
-    roleFilter = roleFilters.some(f => f[0] === id) ? id : "all";
-    drawChips();
-    view.redraw();
-  };
-  drawChips();
-  return el("div", null,
-    D.roles_read === "all" ? null : el("p", { class: "mark" }, "Not every role or policy could be read. This list is not complete."),
-    chips, view);
-}
-let setRoleFilter = () => {};
-
-// ------------------------------------------------------------- workloads
-
-function workloadsPanel() {
-  const roleOf = w => D.roles.find(r => r.name === w.role);
-  const canDo = w => !w.role ? "Not known" : roleOf(w) ? words(roleOf(w)) : "Nothing flagged";
-  return el("div", null,
-    soft("Apps, their roles and whether they can be reached. The pods behind a service are not known without "
-      + "Kubernetes access. Lambda and ECS were not read."),
-    D.seen_days ? soft("The \"Seen\" column comes from CloudTrail for the last " + D.seen_days + " days only: "
-      + "service accounts taking a role, and images that running servers pulled. Empty does not mean unused. "
-      + "How far back each search reached:") : null,
-    D.seen_window.length ? list(D.seen_window) : null,
-    table({
-      rows: () => D.workloads,
-      search: w => [w.app, w.type, w.role, w.exposed, canDo(w), w.seen, ...(w.images || [])].join(" "),
-      empty: "No app was seen: no EC2 server, service account role or public load balancer.",
-      rowClass: () => "workload-row",
-      columns: [
-        column("App", w => w.app),
-        column("Type", w => w.type),
-        column("Role", w => w.role || "Not known"),
-        column("What it can do", canDo),
-        column("Exposed", w => w.exposed),
-        column("Seen", w => w.seen || ""),
-      ],
-      detail: w => {
-        const role = roleOf(w);
-        return el("div", null,
-          w.images?.length ? [el("h3", null, "Images pulled"), list(w.images)] : null,
-          role ? roleDetail(role) : soft(w.role
-            ? "No risk pattern was flagged for the role " + w.role + ". This does not mean it is safe."
-            : "Which role serves this is not known without Kubernetes access."));
-      },
-    }));
-}
-
-// ------------------------------------------------------------- other panels
+// ------------------------------------------------------------- activity and state
 
 const SHOWN = 8;
 function events(found) {
@@ -380,85 +268,6 @@ function events(found) {
   const lines = found.map(f => f.event + " x" + f.n + (f.targets.length ? " (" + f.targets.join(", ") + ")" : ""));
   return el("div", { class: "events" }, list(lines.slice(0, SHOWN)), lines.length > SHOWN
     ? el("details", null, el("summary", null, (lines.length - SHOWN) + " more"), list(lines.slice(SHOWN))) : null);
-}
-
-function signsPanel() {
-  if (!D.signs.length) return soft("No sign of a break-in was seen. A break-in can happen without one. See Not checked.");
-  return el("div", null,
-    el("div", { class: "box alarm" },
-      el("p", { class: "mark" }, "! These may be a break-in. They can also come from your own team, so check each one."),
-      list(D.signs.map(s => s.text))),
-    D.identities.map(i => el("section", { class: "box" },
-      el("h3", null, i.who),
-      soft("Management events from " + i.from + " to " + i.to + "."),
-      el("h3", null, "Access keys"),
-      i.keys.length ? list(i.keys.map(k => "Key ending " + k.end + ": " + k.state))
-        : soft(i.key_note || "No key to show for this identity."),
-      el("h3", null, "Source addresses"), soft(i.sources.join(", ") || "none seen"),
-      el("h3", null, "Day by day"),
-      table({
-        rows: () => i.days,
-        empty: "No events were seen for this identity.",
-        columns: [column("Day", d => el("span", { class: "nowrap" }, d.day), d => d.day),
-          column("Worked", d => events(d.worked), false),
-          column("Refused or failed", d => events(d.refused), false)],
-      }),
-      el("h3", null, "What to do next"), list(i.next))));
-}
-
-function peoplePanel() {
-  if (D.people === null) return soft("People were not checked, or this report does not have them.");
-  return el("div", null,
-    soft("IAM users only. People who sign in through another system use roles; see Roles."),
-    table({
-      rows: () => D.people,
-      search: p => p.user + " " + p.groups.join(" "),
-      empty: "No IAM user was seen that can take full control.",
-      columns: [
-        column("Person", p => p.user),
-        column("Gets it through", p => [p.own_policy ? "their own policies" : "", ...p.groups.map(g => "group " + g)]
-          .filter(Boolean).join(" and ")),
-        column("Policy", p => p.policies.join(", ")),
-        column("Action", p => p.how.join(", ")),
-        column("How sure", p => p.limited ? "May be limited by " + p.reasons.join(" and ") : "Their policies allow it"),
-      ],
-    }));
-}
-
-function keysPanel() {
-  if (D.keys === null) return soft("Access keys were not checked: IAM users could not be read.");
-  return table({
-    rows: () => D.keys,
-    search: k => k.user,
-    empty: "No active key older than 90 days was seen.",
-    columns: [
-      column("Person", k => k.user),
-      column("Key ending", k => k.key_ends),
-      column("Age in days", k => k.age_days, k => k.age_days),
-      column("Console password", k => k.console_password === null ? "not checked" : k.console_password ? "yes" : "no"),
-    ],
-  });
-}
-
-function guardPanel() {
-  const state = e => e.status === "on" ? "On" : e.status === "off" ? "Off" : "Not checked";
-  return el("div", null,
-    el("h3", null, "GuardDuty (AWS threat detection) by region"),
-    el("div", { class: "grid" }, D.guardduty.map(e => el("div", { class: e.status === "on" ? "cell" : "cell off" },
-      el("strong", null, e.region),
-      el("div", null, state(e)),
-      e.status === "on" ? el("div", { class: "soft" }, e.findings_checked === false
-        ? "findings not read" : plural(e.findings.length, "open finding", "open findings")) : null))),
-    D.guardduty.some(e => e.findings.length) ? [el("h3", null, "Open findings"), table({
-      rows: () => D.guardduty.flatMap(e => e.findings.map(f => ({ ...f, region: e.region }))),
-      search: f => f.type + " " + f.resource + " " + f.region,
-      columns: [column("Severity", f => f.severity, f => f.severity), column("Finding", f => f.type),
-        column("Resource", f => f.resource), column("Region", f => f.region)],
-    })] : null,
-    el("h3", null, "CloudTrail logging"),
-    D.trails.length ? list(D.trails.map(t => t.name + ": "
-      + (t.logging === null ? "status not checked" : t.logging ? "recording" : "NOT recording")))
-      : soft("No trail was seen. See Not checked."));
 }
 
 // The account is named at the top of the page, so names drop that part of the address.
@@ -515,100 +324,377 @@ function statePanel() {
       : soft("No read access was seen in the bucket policy."));
 }
 
-function serversPanel() {
-  return table({
-    rows: () => D.servers,
-    search: i => i.name + " " + i.id + " " + i.region + " " + i.cluster,
-    empty: "No running EC2 server was seen in the regions that could be read.",
-    columns: [
-      column("Server", i => i.name || i.id),
-      column("Region", i => i.region),
-      column("Exposed", i => [i.public_ip ? "has a public IP" : "",
-        i.balancers?.length ? "reachable through a public load balancer (" + i.balancers.join(", ") + ")" : ""]
-        .filter(Boolean).join(" and ") || "not seen"),
-      column("Metadata service (hands the server its role)", i => !i.metadata_on ? "off"
-        : "IMDSv2 " + i.tokens + ", hop limit " + i.hops),
-      column("EKS cluster", i => i.cluster || "none"),
-    ],
+// ------------------------------------------------------------- tables used by the lists and tabs
+
+const roleColumns = () => [
+  column("Role", r => r.name, r => (r.name || "").toLowerCase()),
+  column("What it can do", words),
+  column("Used by", usedBy),
+];
+// Only the list under an action marks its rows "listed".
+const roleTable = (rows, more) => table({
+  rows, key: r => r.name, rowClass: () => "role-row", columns: roleColumns(), detail: roleDetail, ...more,
+});
+
+const reach = i => [i.public_ip ? "has a public IP" : "",
+  i.balancers?.length ? "public load balancer (" + i.balancers.join(", ") + ")" : ""]
+  .filter(Boolean).join(" and ") || "not seen";
+const roleOf = name => D.roles.find(r => r.name === name);
+const canDo = role => !role ? "Not known" : roleOf(role) ? words(roleOf(role)) : "Nothing flagged";
+
+const serverTable = (rows, mark) => table({
+  rows: () => rows,
+  rowClass: () => mark,
+  columns: [
+    column("Server", i => i.name || i.id),
+    column("ID", i => kept(i.id), i => i.id),
+    column("Region", i => i.region),
+    column("Reached from the internet", reach),
+    column("Role", i => i.role || "none seen"),
+    column("Metadata service", i => !i.metadata_on ? "off" : "IMDSv2 " + i.tokens + ", hop limit " + i.hops),
+  ],
+});
+
+const peopleTable = mark => table({
+  rows: () => D.people,
+  search: p => p.user + " " + p.groups.join(" "),
+  empty: "No IAM user was seen that can take full control.",
+  rowClass: () => mark,
+  columns: [
+    column("Person", p => p.user),
+    column("Gets it through", p => [p.own_policy ? "their own policies" : "", ...p.groups.map(g => "group " + g)]
+      .filter(Boolean).join(" and ")),
+    column("Policy", p => p.policies.join(", ")),
+    column("Action", p => p.how.join(", ")),
+    column("How sure", p => p.limited ? "May be limited by " + p.reasons.join(" and ") : "Their policies allow it"),
+  ],
+});
+
+const keyTable = mark => table({
+  rows: () => D.keys,
+  search: k => k.user,
+  empty: "No active key older than 90 days was seen.",
+  rowClass: () => mark,
+  columns: [
+    column("Person", k => k.user),
+    column("Key ending", k => k.key_ends),
+    column("Age in days", k => k.age_days, k => k.age_days),
+    column("Console password", k => k.console_password === null ? "not checked" : k.console_password ? "yes" : "no"),
+  ],
+});
+
+// The rows behind one action. A new table each time, so no earlier search or filter is left in it.
+function actionList(a) {
+  const wanted = new Set(a.rows);
+  if (a.kind === "roles") return roleTable(() => a.rows.map(roleOf), { rowClass: () => "listed role-row" });
+  if (a.kind === "servers") return serverTable(D.servers.filter(i => wanted.has(i.id)), "listed");
+  if (a.kind === "people") return peopleTable("listed");
+  if (a.kind === "keys") return keyTable("listed");
+  if (a.kind === "regions") return table({
+    rows: () => D.guardduty.filter(e => wanted.has(e.region)),
+    rowClass: () => "listed",
+    columns: [column("Region", e => e.region), column("GuardDuty", e => e.status === "on" ? "On" : "Off"),
+      column("Open findings", e => e.status === "on" ? String(e.findings.length) : "none read")],
   });
+  return table({ rows: () => a.rows, rowClass: () => "listed", columns: [column("Name", n => n)] });
 }
 
-function missedPanel() {
+// ------------------------------------------------------------- who has access
+
+function rolesView() {
+  let chosen = "all";
+  const chips = el("div", { class: "chips", role: "group", "aria-label": "Filter roles" });
+  const view = roleTable(() => D.roles.filter(roleFilters.find(f => f[0] === chosen)[2]), {
+    search: r => r.name + " " + words(r) + " " + r.apps.join(" "),
+    empty: D.roles.length ? "Nothing matches." : "No role was flagged. This does not mean there is no risk.",
+  });
+  function drawChips() {
+    const focused = focusIndex(chips);
+    chips.replaceChildren(...roleFilters.map(([id, text, test]) => button(text + " (" + D.roles.filter(test).length + ")",
+      () => { chosen = id; drawChips(); view.redraw(); }, { "aria-pressed": String(chosen === id) })));
+    focusAgain(chips, focused);
+  }
+  drawChips();
+  return el("div", null, chips, view);
+}
+
+const whoViews = [
+  ["roles", "Roles", rolesView],
+  ["people", "People", () => D.people === null ? soft("People were not checked.")
+    : el("div", null, soft("IAM users only. People who sign in through another system use roles."), peopleTable())],
+  ["keys", "Access keys", () => D.keys === null ? soft("Access keys were not checked: IAM users could not be read.")
+    : el("div", null, soft("Active keys older than 90 days."), keyTable())],
+];
+const whoParts = {};
+
+function whoPanel() {
+  const chips = el("div", { class: "chips switch", role: "group", "aria-label": "Show" }, whoViews.map(([id, text]) =>
+    button(text, () => go("#who=" + id), { "data-who": id })));
+  for (const [id, , make] of whoViews) whoParts[id] = el("div", null, make());
+  return el("div", null, chips, whoViews.map(([id]) => whoParts[id]));
+}
+
+// ------------------------------------------------------------- what is reachable
+
+function reachPanel() {
+  const groups = new Map();
+  D.servers.forEach(i => {
+    const key = JSON.stringify([i.cluster || i.group || i.name || i.id, i.region, i.role || ""]);
+    if (!groups.has(key)) groups.set(key, { app: i.cluster || i.group || i.name || i.id, region: i.region,
+      cluster: i.cluster, role: i.role || "", servers: [] });
+    groups.get(key).servers.push(i);
+  });
+  const open = g => g.servers.filter(i => i.public_ip || i.balancers?.length).length;
+  const rows = [...groups.values()].sort((a, b) => open(b) - open(a));
+  const serverRows = w => (w.type === "EKS nodes" || w.type === "EC2 servers") && w.exposed !== "No running server seen";
+  const apps = D.workloads.filter(w => !serverRows(w))
+    .sort((a, b) => (a.exposed === "Not known") - (b.exposed === "Not known"));
   return el("div", null,
+    el("h3", null, "Server groups"),
+    table({
+      rows: () => rows,
+      search: g => g.app + " " + g.role + " " + g.servers.map(i => i.id + " " + i.name).join(" "),
+      empty: "No running EC2 server was seen in the regions that could be read.",
+      columns: [
+        column("Server group", g => g.app + (g.cluster ? " (EKS nodes)" : "")),
+        column("Servers", g => g.servers.length, g => g.servers.length),
+        column("Reachable from the internet", g => open(g) + " of " + g.servers.length, open),
+        column("Role", g => g.role || "none seen"),
+        column("What it can do", g => canDo(g.role)),
+      ],
+      detail: g => {
+        const images = D.workloads.filter(w => serverRows(w) && w.app === g.app && w.role === g.role)
+          .flatMap(w => w.images || []);
+        return el("div", null, serverTable(g.servers),
+          images.length ? [el("h3", null, "Images pulled"), list(images)] : null,
+          roleOf(g.role) ? roleDetail(roleOf(g.role)) : null);
+      },
+    }),
+    el("h3", null, "Apps and the roles they use"),
+    soft("The pods behind a service are not known without Kubernetes access. Lambda and ECS were not read."),
+    D.seen_days ? soft("The \"Seen\" column comes from CloudTrail for the last " + D.seen_days + " days only. "
+      + "Empty does not mean unused. How far back each search reached:") : null,
+    D.seen_window.length ? list(D.seen_window) : null,
+    table({
+      rows: () => apps,
+      search: w => [w.app, w.type, w.role, w.exposed, canDo(w.role), w.seen].join(" "),
+      empty: "No app was seen: no service account role or public load balancer.",
+      rowClass: () => "workload-row",
+      columns: [
+        column("App", w => w.app),
+        column("Type", w => w.type),
+        column("Role", w => w.role || "Not known"),
+        column("What it can do", w => canDo(w.role)),
+        column("Exposed", w => w.exposed),
+        column("Seen", w => w.seen || ""),
+      ],
+      detail: w => el("div", null, roleOf(w.role) ? roleDetail(roleOf(w.role)) : soft(w.role
+        ? "No risk pattern was flagged for the role " + w.role + ". This does not mean it is safe."
+        : "Which role serves this is not known without Kubernetes access.")),
+    }));
+}
+
+// ------------------------------------------------------------- activity
+
+function activityPanel() {
+  const changed = el("div", null, el("h3", null, "Account changes"), changesPanel());
+  if (!D.signs.length) {
+    return el("div", null, soft("No sign of a break-in was seen. A break-in can happen without one."), changed);
+  }
+  return el("div", null,
+    el("h3", null, "Break-in evidence"),
+    el("div", { class: D.breakin.state === "red" ? "box alarm" : "box" },
+      soft("These can also come from your own team, so check each one."), list(D.signs.map(s => s.text))),
+    D.identities.map(i => el("section", { class: "box" },
+      el("h3", null, i.who),
+      soft("Management events from " + i.from + " to " + i.to + "."),
+      el("h3", null, "Access keys"),
+      i.keys.length ? list(i.keys.map(k => "Key ending " + k.end + ": " + k.state))
+        : soft(i.key_note || "No key to show for this identity."),
+      el("h3", null, "Source addresses"), soft(i.sources.join(", ") || "none seen"),
+      el("h3", null, "Day by day"),
+      table({
+        rows: () => i.days,
+        empty: "No events were seen for this identity.",
+        columns: [column("Day", d => el("span", { class: "nowrap" }, d.day), d => d.day),
+          column("Worked", d => events(d.worked), false),
+          column("Refused or failed", d => events(d.refused), false)],
+      }),
+      el("h3", null, "What to do next"), list(i.next))),
+    el("details", null, el("summary", null, "Account changes (" + D.changes.length + ")"), changesPanel()));
+}
+
+// ------------------------------------------------------------- coverage
+
+function threatPanel() {
+  if (!D.guardduty.length) return soft("GuardDuty was not checked.");
+  const names = status => D.guardduty.filter(e => e.status === status).map(e => e.region);
+  const line = (status, text) => names(status).length
+    ? el("p", null, text + " in " + plural(names(status).length, "region", "regions") + ": " + names(status).join(", "))
+    : null;
+  const found = D.guardduty.flatMap(e => e.findings.map(f => ({ ...f, region: e.region })));
+  const unread = D.guardduty.filter(e => e.findings_checked === false).map(e => e.region);
+  return el("div", null,
+    line("on", "On"), line("off", "Off"), line("not checked", "Not checked"),
+    unread.length ? el("p", null, "Findings could not be read in: " + unread.join(", ")) : null,
+    found.length ? table({
+      rows: () => found,
+      search: f => f.type + " " + f.resource + " " + f.region,
+      columns: [column("Severity", f => f.severity, f => f.severity), column("Finding", f => f.type),
+        column("Resource", f => f.resource), column("Region", f => f.region)],
+    }) : soft("No open finding was read."));
+}
+
+const notChecked = el("h3", { tabindex: "-1" }, "Not checked");
+
+function coveragePanel() {
+  return el("div", null,
+    el("h3", null, "Threat detection (GuardDuty)"), threatPanel(),
+    el("h3", null, "Logging (CloudTrail)"),
+    D.trails.length ? list(D.trails.map(t => t.name + ": "
+      + (t.logging === null ? "status not checked" : t.logging ? "recording" : "NOT recording")))
+      : soft("No trail was seen."),
+    el("h3", null, "Terraform state bucket"), statePanel(),
+    notChecked,
     table({
       rows: () => D.missed,
       search: m => m.what + " " + m.why,
-      empty: "Every read that was tried worked. The limits below still apply.",
+      empty: "Every read that was tried in the regions that are switched on worked. The limits below still apply.",
       columns: [column("What", m => m.what), column("Why", m => m.why), column("Region", m => m.regions.join(", "))],
     }),
+    D.switched_off.length ? soft(plural(D.switched_off.length, "region is", "regions are")
+      + " switched off for this account and not checked.") : null,
+    D.scope.map(line => el("p", null, line)),
     D.others.length ? [el("h3", null, "Other accounts, not checked"), table({
       rows: () => D.others,
       search: a => a.name + " " + a.id,
       columns: [column("Account", a => a.name), column("ID", a => a.id)],
     })] : null,
-    el("h3", null, "This check never covers"), list(D.limits));
+    el("details", null, el("summary", null, "What this check never covers"), list(D.limits)));
 }
 
 // ------------------------------------------------------------- page
 
 const panels = [
-  ["signs", "Break-in signs", signsPanel],
-  ["roles", "Roles", rolesPanel],
-  ["workloads", "Workloads", workloadsPanel],
-  ["people", "People", peoplePanel],
-  ["keys", "Access keys", keysPanel],
-  ["guardduty", "GuardDuty and logging", guardPanel],
-  ["changes", "Changes", changesPanel],
-  ["state", "State bucket", statePanel],
-  ["servers", "Servers", serversPanel],
-  ["missed", "Not checked", missedPanel],
+  ["who", "Who has access", whoPanel],
+  ["reach", "What is reachable", reachPanel],
+  ["activity", "Activity", activityPanel],
+  ["coverage", "Coverage", coveragePanel],
 ];
 const tabs = el("div", { class: "tabs", role: "tablist" });
 const sections = {};
+const drawers = {};
+let shownTab = "who";
 
-function show(id, filter, jump) {
-  for (const [key] of panels) sections[key].hidden = key !== id;
-  for (const tab of tabs.children) tab.setAttribute("aria-selected", String(tab.dataset.tab === id));
-  if (id === "roles") setRoleFilter(filter || "all");
-  if (jump) { tabs.scrollIntoView(); sections[id].focus({ preventScroll: true }); }
+// Every view has an address (#fix=full, #who=people), so Back works and a view can be linked.
+function route() {
+  const [name, value] = location.hash.slice(1).split("=");
+  // Changing tabs leaves an open list as it is, so the page does not jump.
+  const lists = !name || name === "fix" || name === "how" ? Object.entries(drawers) : [];
+  for (const [id, d] of lists) {
+    const mode = value === id && (name === "fix" || name === "how") ? name : "";
+    if (d.mode !== mode) {
+      d.mode = mode;
+      d.body.replaceChildren(...(mode === "fix" ? [actionList(d.action)]
+        : mode === "how" ? [el("ol", { class: "how" }, d.action.how.map(s => el("li", null, s)))] : []));
+      d.body.hidden = !mode;
+    }
+    for (const [key, b] of Object.entries(d.buttons)) b.setAttribute("aria-expanded", String(mode === key));
+  }
+  const tab = name === "missed" ? "coverage" : panels.some(p => p[0] === name) ? name : null;
+  if (tab) shownTab = tab;
+  for (const [key] of panels) sections[key].hidden = key !== shownTab;
+  for (const t of tabs.children) {
+    t.setAttribute("aria-selected", String(t.dataset.tab === shownTab));
+    t.setAttribute("tabindex", t.dataset.tab === shownTab ? "0" : "-1");
+  }
+  const who = name === "who" && whoParts[value] ? value : shownWho;
+  shownWho = who;
+  for (const [id] of whoViews) whoParts[id].hidden = id !== who;
+  for (const b of document.querySelectorAll("[data-who]")) b.setAttribute("aria-pressed", String(b.dataset.who === who));
+}
+let shownWho = "roles";
+
+function go(hash, jump) {
+  history.pushState(null, "", hash || "#");
+  route();
+  if (jump === "tab") { tabs.scrollIntoView(); sections[shownTab].focus({ preventScroll: true }); }
+  if (jump === "missed") { notChecked.scrollIntoView(); notChecked.focus({ preventScroll: true }); }
+}
+
+// One action or the break-in line: buttons, and the place under them that they fill.
+function drawer(id, action, wanted) {
+  const body = el("div", { class: "drawer" });
+  body.hidden = true;
+  const d = drawers[id] = { action, body, mode: "", buttons: {} };
+  for (const [mode, text] of wanted) {
+    d.buttons[mode] = button(text, () => go(d.mode === mode ? "#" : "#" + mode + "=" + id), { "aria-expanded": "false" });
+  }
+  return d;
+}
+
+function breakinBox() {
+  const b = D.breakin;
+  if (b.state === "none") return el("p", { class: "soft" }, b.text);
+  const d = drawer("breakin", b, [["how", "How to respond"]]);
+  return el("div", { class: "breakin " + b.state },
+    el("p", null, b.state === "red" ? "! " + b.text : b.text),
+    el("div", { class: "go" }, button("Evidence", () => go("#activity", "tab")), d.buttons.how),
+    d.body);
+}
+
+function actionRows() {
+  if (!D.actions.length) return soft("Nothing in the checks that ran made this list. Read what was not checked.");
+  return el("ol", { class: "actions" }, D.actions.map((a, n) => {
+    const d = drawer(a.id, a, [["fix", "See them (" + a.count + ")"], ["how", "How to fix"]]);
+    return el("li", { "data-action": a.id, "data-count": a.count },
+      el("span", { class: "rank" }, String(n + 1)),
+      el("strong", null, a.title),
+      el("span", { class: "why" }, a.why),
+      el("span", { class: "go" }, d.buttons.fix, d.buttons.how),
+      d.body);
+  }));
+}
+
+function arrows(e) {
+  const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+  if (!step) return;
+  const all = [...tabs.children];
+  const next = all[(all.findIndex(t => t.dataset.tab === shownTab) + step + all.length) % all.length];
+  e.preventDefault();
+  go("#" + next.dataset.tab);
+  next.focus();
 }
 
 function start() {
   for (const [id, name, make] of panels) {
-    tabs.append(button(name, () => show(id), { role: "tab", "data-tab": id, "aria-controls": id }));
-    sections[id] = el("section", { class: "panel", id, tabindex: "-1", role: "tabpanel", "aria-label": name },
-      el("h2", null, name), make());
+    tabs.append(button(name, () => go("#" + id), { role: "tab", "data-tab": id, "aria-controls": id }));
+    sections[id] = el("section", { class: "panel", id: "panel-" + id, tabindex: "-1", role: "tabpanel",
+      "aria-label": name }, make());
+    tabs.lastChild.setAttribute("aria-controls", "panel-" + id);
   }
-  const tiles = el("div", { class: "tiles" }, D.tiles.map(t => button([
-    el("span", { class: "n" }, String(t.n)),
-    el("span", { class: "label" }, (t.alarm ? "! " : "") + t.label),
-    el("span", { class: "note" }, t.note),
-  ], () => show(t.tab, t.filter, true), { class: t.alarm ? "tile alarm" : "tile", "data-tile": t.id })));
-  const top = D.top.length ? el("ol", { class: "top" }, D.top.map((t, n) => el("li", null,
-    el("span", { class: "rank" }, String(n + 1)),
-    el("div", null, el("div", { class: "title", title: t.title }, t.title),
-      el("div", { class: "soft" }, t.why + ". Guide: " + t.step + ".")),
-    el("div", { class: "go" },
-      t.count ? el("span", { class: "soft" }, t.count + " affected") : null,
-      t.tab ? button("See them", () => show(t.tab, t.filter, true)) : null))))
-    : soft("Nothing in the checks that ran made this list. Read what was not checked.");
+  tabs.addEventListener("keydown", arrows);
   document.getElementById("app").replaceChildren(el("main", null,
-    soft("Account " + D.account + ", checked " + D.time + " in " + plural(D.regions.length, "region", "regions")
-      + ". This page lists weak spots. Keep it private."),
-    el("h1", { class: D.signs.length ? "mark" : null }, D.verdict),
-    D.age === null ? null : soft("The newest sign was " + plural(Math.max(D.age, 0), "day", "days") + " old at the time of this check."),
-    D.scope.length ? el("div", { class: "box scope" }, D.scope.map(line => el("p", null, line))) : null,
-    tiles,
-    el("h2", null, "Fix these first"),
-    top,
+    el("header", null,
+      el("h1", null, "AWS check, account " + D.account + ", " + plural(D.regions.length, "region", "regions")
+        + ", " + D.time.slice(0, 10)),
+      button("What was not checked", () => go("#missed", "missed"))),
+    el("p", { class: "soft" }, D.scope.join(" "), " This page lists weak spots. Keep it private."),
+    D.gaps.map(g => el("p", { class: "mark" }, g)),
+    breakinBox(),
+    el("h2", null, "Fix first"),
+    actionRows(),
     tabs,
-    panels.map(([id]) => sections[id]),
-    el("p", { class: "soft" }, "Checked as " + D.identity + ". Regions: " + D.regions.join(", ") + ". ",
+    el("div", { class: "panels" }, panels.map(([id]) => sections[id])),
+    el("p", { class: "soft" }, "Checked as " + D.identity + " at " + D.time + ". Regions: " + D.regions.join(", ") + ". ",
       "Not finding something does not mean it is not there. ",
       el("a", { href: D.guide, rel: "noreferrer" }, "Read the guide"), ".")));
-  show(D.signs.length ? "signs" : "roles");
+  route();
+  document.querySelector("button[aria-expanded=true]")?.closest("li")?.scrollIntoView();
 }
 
+window.addEventListener("popstate", route);
+window.addEventListener("hashchange", route);
 window.addEventListener("beforeprint", () => { pageSize = Infinity; redraws.forEach(d => d()); });
 window.addEventListener("afterprint", () => { pageSize = 25; redraws.forEach(d => d()); });
 start();

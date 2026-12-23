@@ -6,7 +6,7 @@ It only reads settings and logs. It changes nothing.
 
 You get a dashboard, `report.html`, that opens in your browser with no network access:
 
-![The dashboard for a made-up account: a verdict, counts you can click, and the things to fix first](docs/report.png)
+![The dashboard for a made-up account: a line about a possible break-in, then the things to fix first, each with its numbers](docs/report.png)
 
 **See a sample:** [`examples/breakin/report.html`](examples/breakin/report.html), written by the script from a made-up account. GitHub shows only the source of an HTML file, so download it and open it in a browser. The same findings as text: [`examples/breakin/report.md`](examples/breakin/report.md).
 
@@ -16,14 +16,14 @@ People and roles that can take full control of the account come first. That mean
 
 1. Signs that someone is already in: new users and keys, role changes, turned-off logging, Bedrock (AWS AI model) use, and GuardDuty (the AWS threat detection service) in each region.
 2. IAM users who can take full control, directly or through a group, and roles with too much access.
-3. What can be reached from the internet: public load balancers (classic, application and network), named after the Kubernetes service or ingress where AWS tags show it, and servers with a public IP. A Workloads tab lists each app, its role and whether it is exposed. The pods behind a service are not known without Kubernetes access. From CloudTrail, for the last 7 days only, it also shows which service account took which role and which images each running server pulled.
+3. What can be reached from the internet: public load balancers (classic, application and network), named after the Kubernetes service or ingress where AWS tags show it, and servers with a public IP. The dashboard's "What is reachable" tab lists server groups, then each app, its role and whether it is exposed. The pods behind a service are not known without Kubernetes access. From CloudTrail, for the last 7 days only, it also shows which service account took which role and which images each running server pulled.
    Also EC2 and EKS metadata service settings, and pod roles where AWS shows them.
 4. Which roles can read your Terraform state bucket, if you name it.
-5. Up to five things to fix first, with the guide step for each.
+5. What to fix first. `report.md` names up to five, with the guide step for each. The dashboard lists every action in a fixed order, each with its numbers, the rows behind it and how to fix it.
 
 It checks one account. At the top it says if no EC2 servers or EKS clusters were found, and names the other accounts in your AWS organisation that were not checked, if your identity may list them.
 
-The report says "this may be a break-in" at the top for a high severity GuardDuty finding, for logging or GuardDuty being turned off, or for one identity being refused AI model calls in three or more regions. Each can have an innocent reason, and a break-in can happen without any of them.
+The report says "this may be a break-in" at the top for a high severity GuardDuty finding, for logging or GuardDuty being turned off, or for one identity being refused AI model calls in three or more regions. Each can have an innocent reason, and a break-in can happen without any of them. The dashboard shows this in red, or as one quiet line when every access key behind the signs is inactive or deleted.
 
 For each identity behind such a sign, it also lists what else that identity did around the same time (what worked, then what was refused) and whether its access keys are still active.
 
