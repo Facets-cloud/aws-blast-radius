@@ -8,6 +8,7 @@ import base64
 import datetime
 import hashlib
 import json
+import re
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -132,51 +133,80 @@ def change_rows(events):
 
 # ------------------------------------------------------------- what to do
 #
-# The first screen is a list of actions, each with its own numbers, rows and fix steps.
-# Their order is fixed here, most urgent first. An action with no rows is left out.
+# The first screen is a list of actions. An action is listed only when this account's own data makes it
+# matter, and it says what was seen (why) and the attack it assumes (attack). The order is fixed here,
+# most urgent first.
+
+# Rights that let someone who gets a role do real harm.
+HARM = {"admin", "secrets", "secret_named", "files", "passrole", "wildcard", "backups", "except"}
+AI_CALLS = {"InvokeModel", "InvokeModelWithResponseStream", "Converse", "ConverseStream"}
 
 
 def count_of(n, one, many=None):
     return f"{n} {one if n == 1 else many or one + 's'}"
 
 
-def action(key, title, why, rows, kind, how):
-    return {"id": key, "title": title, "why": why, "count": len(rows), "kind": kind, "rows": rows, "how": how}
+def action(key, title, why, attack, rows, kind, how):
+    return {"id": key, "title": title, "why": why, "attack": attack, "count": len(rows), "kind": kind,
+            "rows": rows, "how": how}
 
 
 def has(role, kind):
     return kind in role["can"] or kind in role["limited"]
 
 
+def harmful(role):
+    return any(has(role, kind) for kind in HARM)
+
+
+def by_service(role):
+    """An AWS service other than the servers themselves may run code as this role."""
+    return any(t["who"].endswith(".amazonaws.com") and t["who"] != "ec2.amazonaws.com"
+               for t in role["trusted_by"])
+
+
+def way_in(role):
+    """Has this scan seen how an outsider could get to hold this role?"""
+    return role["used"] or has(role, "outside") or has(role, "web") or by_service(role)
+
+
+def stolen(data):
+    """The day stolen keys were last seen tried on this account, or ''."""
+    return day(max((s["last"] for s in data.get("signs", []) if s.get("kind") == 0), default=""))
+
+
 def logging_action(data):
     off = [t["name"] for t in data.get("trails", []) if t["logging"] is False]
     return off and action(
-        "logging", "Turn the activity log back on",
-        f"{count_of(len(off), 'log')} (CloudTrail) not recording", off, "names",
-        ["Ask who stopped it. Attackers do this to hide.",
-         "Turn it on: aws cloudtrail start-logging --name TRAIL"])
+        "logging", "Turn the activity log back on", f"{count_of(len(off), 'log')} (CloudTrail) not recording",
+        "An attacker turns the log off so you cannot see what they did.", off, "names",
+        ["Ask who stopped it.", "Turn it on: aws cloudtrail start-logging --name TRAIL"])
 
 
 def full_action(roles):
-    sure = [r for r in roles if "admin" in r["can"]]
-    maybe = [r for r in roles if "admin" in r["limited"]]
-    main = sure or maybe
-    if not main:
+    every = [r for r in roles if has(r, "admin")]
+    found = [r for r in every if way_in(r)]
+    if not found:
         return None
-    why = (f"{count_of(len(main), 'role')}. {sum(r['used'] for r in main)} used by a server or pod. "
-           f"{sum(has(r, 'outside') for r in main)} open to other accounts. "
-           f"{sum(not r['used'] for r in main)} with no server or pod seen")
-    if sure and maybe:
-        why += f". {len(maybe)} more may be limited"
-    elif maybe:
-        why += ". All may be limited by another rule"
+    found.sort(key=lambda r: "admin" not in r["can"])
+    ways = [(sum(r["used"] for r in found), "used by a server or pod"),
+            (sum(has(r, "outside") for r in found), "open to other accounts"),
+            (sum(has(r, "web") for r in found), "open to web sign-in"),
+            (sum(by_service(r) for r in found), "run by an AWS service")]
+    why = f"{count_of(len(found), 'role')} with a way in: " + ", ".join(f"{n} {words}" for n, words in ways if n)
+    maybe = sum("admin" not in r["can"] for r in found)
+    if maybe:
+        why += f". {maybe} of them may be limited"
+    rest = len(every) - len(found)
+    if rest:
+        why += f". {rest} more have no way in seen (Lambda and ECS were not checked)"
     return action(
-        "full", "Take full control away from roles" if sure else "Check roles that may have full control", why,
-        [r["name"] for r in sure + maybe], "roles",
+        "full", "Take full control away from roles", why,
+        "Someone breaks into that server, app or account and then controls your whole account.",
+        [r["name"] for r in found], "roles",
         ["Start with roles on servers open to the internet. Do one role at a time.",
          "See what a role has used: aws iam generate-service-last-accessed-details --arn ROLE_ARN, "
          "then aws iam get-service-last-accessed-details --job-id JOB_ID",
-         "No server or pod seen does not mean unused. Check last use before you remove it.",
          "Give it only what it uses. Test first. Keep the old permissions so you can undo."])
 
 
@@ -196,8 +226,15 @@ def people_action(data):
         reasons = " and ".join(sorted({r for p in limited for r in p["reasons"]}))
         some = "" if len(limited) == len(found) else f"{len(limited)} of them "
         why += f" ({some}may be limited by {reasons})"
+    names_ = {p["user"] for p in found}
+    old = len({k["user"] for k in data.get("old_keys", []) if k["user"] in names_})
+    if old:
+        why += f". {old} of them have keys over 90 days old"
+    attack = "One stolen password or key of theirs gives away the whole account."
+    if stolen(data):
+        attack += f" Stolen keys were tried here, last on {stolen(data)}."
     return action(
-        "people", "Check who needs to be an admin", why, [p["user"] for p in found], "people",
+        "people", "Check who needs to be an admin", why, attack, [p["user"] for p in found], "people",
         ["Ask each person if they need full control every day.",
          "If not, take them out of the admin group and give them less.",
          "A Deny rule blocks actions. If it has a condition, test that it really blocks."])
@@ -205,28 +242,30 @@ def people_action(data):
 
 def exposed_action(data, roles):
     servers = data.get("instances", [])
-    public = [i for i in servers if i.get("public")]
-    if not public:
-        return None
     by_name = {r["name"]: r for r in roles}
-    used = [by_name[n] for n in sorted({i.get("role", "") for i in public}) if n in by_name]
+    public = [i for i in servers if i.get("public")]
+    risky = [i for i in public if i.get("role") in by_name and harmful(by_name[i["role"]])]
+    if not risky:
+        return None
+    used = [by_name[n] for n in sorted({i["role"] for i in risky})]
     found = []
-    for kind, one, many in [("admin", "has full control", "have full control"),
-                            ("secrets", "reads secrets", "read secrets"),
-                            ("secret_named", "reads only named secrets", "read only named secrets")]:
-        sure = sum(kind in r["can"] for r in used)
-        maybe = sum(kind in r["limited"] for r in used)
+    for kinds, words in [({"admin"}, "take full control"), ({"secrets", "secret_named"}, "read secrets"),
+                         ({"files"}, "read any stored file"),
+                         ({"passrole", "wildcard", "backups", "except"}, "change or copy a lot")]:
+        sure = sum(bool(kinds & set(r["can"])) for r in used)
+        maybe = sum(bool(kinds & set(r["limited"])) and not kinds & set(r["can"]) for r in used)
         if sure:
-            found.append(f"{count_of(sure, 'of their roles', 'of their roles')} {one if sure == 1 else many}")
+            found.append(f"{sure} can {words}")
         if maybe:
-            found.append(f"{maybe} of their roles may {many} (may be limited)")
-    why = (f"{len(public)} of {count_of(len(servers), 'server')} can be reached from the internet. "
-           f"{'. '.join(found) or 'Their roles were not flagged for full control or secrets'}. "
-           "Ports not checked")
+            found.append(f"{maybe} may {words} (may be limited)")
+    why = (f"{len(risky)} of {count_of(len(public), 'open server')} {'has' if len(risky) == 1 else 'have'} "
+           f"a role that can do harm. Of those roles, {', '.join(found)}")
     return action(
-        "exposed", "Protect servers open to the internet", why, [i["id"] for i in public], "servers",
+        "exposed", "Protect servers open to the internet", why,
+        "Someone breaks into the app on the server and uses its role. Ports were not checked.",
+        [i["id"] for i in risky], "servers",
         ["Close the ones that need not be open. Firewall rules were not checked.",
-         "Cut what each server's role can do. Whoever breaks into the app gets that role.",
+         "Cut what each server's role can do.",
          "Make the role keys harder to steal. Test one server first: aws ec2 modify-instance-metadata-options "
          "--instance-id ID --http-tokens required --http-put-response-hop-limit 1"])
 
@@ -235,7 +274,12 @@ def keys_action(data):
     keys = data.get("old_keys", [])
     if not data.get("users_read", True) or not keys:
         return None
+    admins = {p["user"] for p in data.get("admin_users", []) + data.get("limited_admin_users", [])}
+    of_admins = sum(k["user"] in admins for k in keys)
     ages = [k["age_days"] for k in keys]
+    # A young key of an ordinary user, with no sign of theft, is not worth a place on the first screen.
+    if not (stolen(data) or of_admins or max(ages) > 365):
+        return None
     console = [k["console_password"] for k in keys]
     login = sum(c is True for c in console)
     unknown = sum(c is None for c in console)
@@ -245,29 +289,51 @@ def keys_action(data):
     oldest = max(ages)
     why = (f"{len(keys)} over 90 days, {sum(a > 365 for a in ages)} over 1 year, oldest "
            f"{f'{oldest / 365:.1f} years' if oldest > 365 else f'{oldest} days'}, {logins}")
+    if of_admins:
+        why += f". {of_admins} belong to admins"
+    attack = "A leaked key works until you switch it off."
+    if stolen(data):
+        attack += f" Stolen keys were tried here, last on {stolen(data)}."
     return action(
-        "keys", "Replace old access keys", why, [k["key_ends"] for k in keys], "keys",
+        "keys", "Replace old access keys", why, attack, [k["key_ends"] for k in keys], "keys",
         ["Ask each owner what still uses the key.",
          "Make a new key, or use a role instead.",
          "Switch the old key off: aws iam update-access-key --user-name USER --access-key-id KEY_ID "
          "--status Inactive. Delete it later if nothing breaks."])
 
 
-def roles_action(roles, key, kind, title, why, how):
-    found = [r for r in roles if has(r, kind)]
-    return found and action(key, title, why(found), [r["name"] for r in found], "roles", how)
+def web_action(roles):
+    found = [r for r in roles if has(r, "web")]
+    return found and action(
+        "web", "Limit who can use web sign-in roles", f"{count_of(len(found), 'role')} with no condition on who",
+        "Anyone with an account at that sign-in service takes the role.", [r["name"] for r in found], "roles",
+        ["In each role's trust rule (who may use it), name the app and user allowed."])
 
 
-def outside_why(found):
-    why = count_of(len(found), "role")
+def outside_action(roles):
+    found = [r for r in roles if has(r, "outside") and harmful(r)]
+    if not found:
+        return None
+    accounts = {n for r in found for part in ("can", "limited")
+                for n in re.findall(r"\b\d{12}\b", r[part].get("outside", ""))}
+    why = f"{count_of(len(found), 'role')} that can do harm"
+    if accounts:
+        why += f", used by {count_of(len(accounts), 'other account')}"
     full = sum("admin" in r["can"] for r in found)
     maybe = sum("admin" in r["limited"] for r in found)
     if full:
-        why += f", {full} with full control"
+        why += f". {full} with full control"
     if maybe:
-        why += f", {maybe} that may have full control"
+        why += f". {maybe} may have full control"
     limited = sum("outside" in r["limited"] for r in found)
-    return why + (f". For {limited}, a condition may limit who can use it" if limited else "")
+    if limited:
+        why += f". For {limited}, a condition may limit who can use it"
+    return action(
+        "outside", "Check access from other accounts", why,
+        "Someone breaks into that other account and walks into yours.", [r["name"] for r in found], "roles",
+        ["Check you know each account and still need it.",
+         "Remove the rest from the role's trust rule (who may use it). Ask vendors to use an external ID, "
+         "a shared code."])
 
 
 def state_action(data):
@@ -277,42 +343,63 @@ def state_action(data):
     why = f"{count_of(len(found), 'app role')} can read the Terraform state file"
     return found and action(
         "state", "Stop apps reading Terraform state", why + (f" ({maybe} may be limited)" if maybe else ""),
-        found, "names",
-        ["The state file can hold passwords and keys.",
-         "Remove these roles' access to the bucket. Let only Terraform and a few people read it."])
+        "Someone breaks into the app, reads the file and takes the passwords in it.", found, "names",
+        ["Remove these roles' access to the bucket. Let only Terraform and a few people read it."])
 
 
 def guard_action(data):
+    """Only regions where something runs, or where someone was already trying things."""
     guard = data.get("guardduty", {})
-    off = [r for r, e in guard.items() if e["status"] == "off"]
+    in_use = {x.get("region") for x in data.get("instances", []) + data.get("public_services", [])}
+    behind = {s.get("who") for s in data.get("signs", []) if s.get("kind") == 0} - {"", None}
+    tried = {e.get("region") for e in data.get("events", [])
+             if e.get("error") and (e["event"] in AI_CALLS or e["who"] in behind)}
+    off = {r for r, e in guard.items() if e["status"] == "off"}
+    matter = sorted(off & (in_use | tried))
     findings = {r: len(e["findings"]) for r, e in guard.items() if e["findings"]}
-    on = sum(e["status"] == "on" for e in guard.values())
-    unknown = sum(e["status"] == "not checked" for e in guard.values())
-    unread = sum(e.get("findings_checked") is False for e in guard.values())
-    if not off and not findings:
+    if not matter and not findings:
         return None
-    why = f"On in {on} of {count_of(len(guard), 'region')}, {count_of(sum(findings.values()), 'open alert')} there"
-    why += f". {unknown} not checked" if unknown else ""
-    why += f". Alerts not read in {unread}" if unread else ""
+    seen = []
+    if matter:
+        reasons = [(len(off & in_use), "with your servers"), (len(off & tried - in_use), "where calls were refused")]
+        reasons = [(n, words) for n, words in reasons if n]
+        head = f"Off in {count_of(len(matter), 'region')}"
+        seen.append(f"{head} {reasons[0][1]}" if len(reasons) == 1
+                    else f"{head}: " + ", ".join(f"{n} {words}" for n, words in reasons))
+    if findings:
+        seen.append(count_of(sum(findings.values()), "open alert"))
     return action(
-        "guardduty", "Turn on threat alarms (GuardDuty)" if off else "Read the open threat alerts", why,
-        off or list(findings), "regions",
+        "guardduty", "Turn on threat alarms (GuardDuty)" if matter else "Read the open threat alerts",
+        ". ".join(seen), "Someone uses a stolen key or server there and nobody is told.",
+        matter or sorted(findings), "regions",
         ["GuardDuty warns you about stolen keys and attacks. It costs money.",
-         "Turn it on in every region: aws guardduty create-detector --enable --region REGION",
+         "Turn it on in these regions: aws guardduty create-detector --enable --region REGION",
          "Read each open alert. Check if your team caused it."])
 
 
-def metadata_action(data):
+def metadata_action(data, roles):
+    by_name = {r["name"]: r for r in roles}
     found = [i["id"] for i in data.get("instances", []) if i["metadata_on"] and i["profile"]
-             and (i["tokens"] != "required" or (i["cluster"] and (i["hops"] or 2) > 1))]
+             and (i["tokens"] != "required" or (i["cluster"] and (i["hops"] or 2) > 1))
+             and (i.get("public") or i["cluster"])
+             and i.get("role") in by_name and harmful(by_name[i["role"]])]
     return found and action(
         "metadata", "Protect the role keys on servers",
-        f"{count_of(len(found), 'server')} with an easy way to steal them (old metadata service or hop limit "
-        "above 1)", found, "servers",
+        f"{count_of(len(found), 'server')} open to the internet or shared by pods, with a role that can do harm",
+        "A hole in one app lets someone copy the server's role keys and use them.", found, "servers",
         ["A server gets its role keys from a local address, the metadata service.",
          "Test one server first, apps can break: aws ec2 modify-instance-metadata-options --instance-id ID "
          "--http-tokens required --http-put-response-hop-limit 1",
          "Set the same in the launch template, so new servers keep it."])
+
+
+def shared_action(roles):
+    found = [r for r in roles if has(r, "shared") and harmful(r) and way_in(r)]
+    return found and action(
+        "shared", "Give each app its own role",
+        f"{count_of(len(found), 'role')} that can do harm, shared by several apps",
+        "Someone breaks into one app and gets what all of them can do.", [r["name"] for r in found], "roles",
+        ["Split the role, one app at a time."])
 
 
 def actions(data, roles):
@@ -320,21 +407,14 @@ def actions(data, roles):
         logging_action(data),
         full_action(roles),
         people_action(data),
-        roles_action(roles, "web", "web", "Limit who can use web sign-in roles",
-                     lambda f: f"{count_of(len(f), 'role')} open to any web sign-in",
-                     ["In each role's trust rule (who may use it), name the app and user allowed."]),
+        web_action(roles),
         exposed_action(data, roles),
         state_action(data),
         keys_action(data),
-        roles_action(roles, "outside", "outside", "Check access from other accounts", outside_why,
-                     ["Check you know each account and still need it.",
-                      "Remove the rest from the role's trust rule (who may use it). Ask vendors to use an "
-                      "external ID, a shared code."]),
+        outside_action(roles),
         guard_action(data),
-        metadata_action(data),
-        roles_action(roles, "shared", "shared", "Give each app its own role",
-                     lambda f: f"{count_of(len(f), 'role')} shared by several apps",
-                     ["Each app gets all the access of a shared role. Split it, one app at a time."]),
+        metadata_action(data, roles),
+        shared_action(roles),
     ]
     return [a for a in found if a]
 

@@ -57,7 +57,7 @@ def test_hostile_names_stay_text_and_nothing_is_requested(tmp_path):
     url = f"http://127.0.0.1:{server.server_port}"
     hostile = f'</script><script>fetch("{url}/a")</script><img src="{url}/b" onerror=alert(1)>\u2028'
     r = run(tmp_path, variant(tmp_path, "risky", {
-        "iam get-account-authorization-details Role": {"RoleDetailList": [made_up_role(hostile, ["iam:*"])]}}))
+        "iam get-account-authorization-details Role": {"RoleDetailList": [made_up_role(hostile, ["iam:*"], outside=True)]}}))
     page = tmp_path / "out" / "report.html"
     assert page.stat().st_mode & 0o777 == 0o600
     text = page.read_text()
@@ -72,32 +72,64 @@ def test_hostile_names_stay_text_and_nothing_is_requested(tmp_path):
 
 @browser
 @pytest.mark.parametrize("fixture", ["risky", "breakin"])
-def test_see_them_lists_as_many_rows_as_the_action_says(tmp_path, fixture):
+def test_see_them_opens_a_tab_with_as_many_rows_and_a_way_back(tmp_path, fixture):
     r = run(tmp_path, fixture)
     page = tmp_path / "out" / "report.html"
-    public = sum(i["public"] for i in r.json["instances"])
-    expected = {"full": sum("admin" in x["risks"] or "admin" in x["limited"] for x in r.json["roles"]),
-                "exposed": public, "keys": len(r.json["old_keys"])}
+    expected = {"full": sum("admin" in x["risks"] for x in r.json["roles"]), "exposed": 1,
+                "keys": len(r.json["old_keys"])}
     for name, rows in expected.items():
         shown = dom(page, tmp_path / name, f"#fix={name}")
         assert rows and count(shown, name) == rows == listed(shown), name
+        assert 'id="panel-fix" tabindex="-1" role="tabpanel" aria-label="Fix first" hidden' in shown, name
+        assert "Back to Fix first" in shown, name
 
 
 @browser
 def test_300_roles_stay_quick_and_paged(tmp_path):
-    roles = [made_up_role(f"role-{n:03d}", ["iam:*"] if n % 3 else ["s3:GetObject"], outside=n % 2 == 0)
+    roles = [made_up_role(f"role-{n:03d}", ["iam:*"] if n % 3 else ["s3:GetObject"], outside=True)
              for n in range(300)]
     run(tmp_path, variant(tmp_path, "tidy", {
         "iam get-account-authorization-details Role": {"RoleDetailList": roles}}))
     started = time.time()
     shown = dom(tmp_path / "out" / "report.html", tmp_path / "profile", "#fix=full")
     assert time.time() - started < 15 and count(shown, "full") == 200
-    assert listed(shown) == 25, "one page, not 200 rows at once"
+    assert 0 < listed(shown) <= 20, "one screen of rows, not 200"
 
 
 def made_up_report(tmp_path, **changes):
     """report.json of the break-in account, with parts replaced."""
     return {**run(tmp_path, "breakin").json, **changes}
+
+
+def test_threat_alarms_are_suggested_only_for_regions_in_use_or_tried(tmp_path):
+    data = made_up_report(tmp_path)
+    off = {"status": "off", "findings": []}
+    data["guardduty"] = {"us-east-1": off, "ap-south-1": off, "eu-north-1": off}
+    data["public_services"] = []
+    for server in data["instances"]:
+        server["region"] = "us-east-1"
+    data["events"] = [{**data["events"][0], "event": "Converse", "error": "AccessDenied", "region": "ap-south-1"}]
+    actions = {a["id"]: a for a in dashboard.page_data(data, "guide")["actions"]}
+    assert actions["guardduty"]["rows"] == ["ap-south-1", "us-east-1"]
+    data["instances"], data["events"] = [], []
+    assert "guardduty" not in [a["id"] for a in dashboard.page_data(data, "guide")["actions"]]
+
+
+def test_an_action_needs_a_way_in_and_states_the_attack(tmp_path):
+    data = made_up_report(tmp_path)
+    full = next(r for r in data["roles"] if "admin" in r["risks"])
+    full.update(used_by_app=False, internet_facing=False,
+                trusted_by=[{"who": "arn:aws:iam::111122223333:root", "conditions": []}])
+    for role in data["roles"]:
+        if role["internet_facing"]:
+            role["risks"] = {"any_resource": "x"}
+    page = dashboard.page_data(data, "guide")
+    ids = [a["id"] for a in page["actions"]]
+    assert "full" not in ids and "exposed" not in ids
+    assert all(a["why"] and a["attack"] for a in page["actions"])
+    full["trusted_by"] = [{"who": "codebuild.amazonaws.com", "conditions": []}]
+    actions = {a["id"]: a for a in dashboard.page_data(data, "guide")["actions"]}
+    assert actions["full"]["rows"] == [full["role"]]
 
 
 def test_group_admins_old_keys_and_exposed_servers_are_actions(tmp_path):

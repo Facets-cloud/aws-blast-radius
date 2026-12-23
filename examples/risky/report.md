@@ -10,11 +10,11 @@ Not finding something does not mean it is not there. Text in `code` marks comes 
 
 ## Five things to fix first
 
-1. **Take full control away from: `deploy-admin`.** Why: these roles can give themselves any permission. Guide: Step 2, then Step 4.
-2. **Cut what internet-facing apps can do. Roles: `image-resizer`.** Why: breaking into the app gives all of this access. Guide: Step 2, then Step 4.
-3. **Turn on threat alarms (GuardDuty) in 1 region(s): `eu-west-1`.** Why: nothing is watching for stolen keys there. Guide: Step 1.
-4. **Stop apps reading the Terraform state file. Roles: `image-resizer`.** Why: it can hold passwords and keys. Guide: Step 3.
-5. **Protect the role keys on 2 server(s): `image-resizer`, `shop-node-1`.** Why: they are easy to steal through the server's metadata service (version 1 or a hop limit above 1). Test first, apps can break. Guide: Step 2 (On EKS, block the node's role).
+1. **Take full control away from roles: `deploy-admin`.** Why: 1 role with a way in: 1 run by an AWS service. Attack: Someone breaks into that server, app or account and then controls your whole account. Guide: Step 2, then Step 4.
+2. **Protect servers open to the internet: `image-resizer`.** Why: 1 of 1 open server has a role that can do harm. Of those roles, 1 can read secrets, 1 can read any stored file, 1 can change or copy a lot. Attack: Someone breaks into the app on the server and uses its role. Ports were not checked. Guide: Step 2, then Step 4.
+3. **Stop apps reading Terraform state: `image-resizer`.** Why: 1 app role can read the Terraform state file. Attack: Someone breaks into the app, reads the file and takes the passwords in it. Guide: Step 3.
+4. **Replace old access keys: `ci-uploader`.** Why: 1 over 90 days, 1 over 1 year, oldest 2.8 years, none with a sign-in password. Attack: A leaked key works until you switch it off. Guide: Step 2.
+5. **Check access from other accounts: `vendor-reporting`.** Why: 1 role that can do harm, used by 1 other account. Attack: Someone breaks into that other account and walks into yours. Guide: Step 2.
 
 ## Signs of a break-in
 

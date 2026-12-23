@@ -316,7 +316,7 @@ def test_roles_that_can_give_themselves_full_control_come_first(tmp_path):
     assert "can give itself full control of the account" in roles and "`iam:*`" in roles
     assert roles.index("`kms:*`") < roles.index("`a4b:*`", roles.index("zz-wide")), "by risk, not alphabet"
     five = section(r.md, "Five things to fix first")
-    assert "zz-builder" in five and "full control" in five
+    assert "zz-builder" not in five, "no way into this role was seen, so it is not suggested"
 
 
 def test_write_warning_only_for_a_real_write_permission_and_names_it(tmp_path):

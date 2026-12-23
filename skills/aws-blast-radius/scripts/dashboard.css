@@ -43,14 +43,13 @@ header { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: baseline; j
 .actions > li:first-child { border-top: 0; }
 .actions .rank { font-weight: 650; }
 .actions .why { min-width: 0; overflow-wrap: anywhere; }
-.drawer { grid-column: 1 / -1; min-width: 0; overflow-wrap: anywhere; }
-.drawer[hidden] { display: none; }
+.attack { display: block; }
+.role-detail { columns: 2 30em; column-gap: 28px; }
+.role-detail h3 { break-after: avoid; }
 .how li { margin: 3px 0; }
 
-.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 22px 0 10px; padding: 8px 0;
-  border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--page); z-index: 1; }
-/* A short tab must not make the page jump. */
-.panels { min-height: 100vh; }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; padding: 8px 0;
+  border-bottom: 1px solid var(--line); }
 .tabs button[aria-selected="true"], .chips button[aria-pressed="true"] {
   background: var(--ink); color: var(--page); border-color: var(--ink); }
 .panel[hidden] { display: none; }
@@ -60,7 +59,7 @@ header { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: baseline; j
 table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--line); }
 th, td { text-align: left; vertical-align: top; padding: 7px 10px; border-top: 1px solid var(--line); }
 td { overflow-wrap: anywhere; }
-@media (min-width: 621px) { th:first-child { width: 16%; min-width: 13em; } }
+@media (min-width: 621px) { th:first-child { width: 28%; min-width: 13em; } }
 th { font-weight: 600; font-size: 13px; }
 th button { border: 0; padding: 0; background: none; font-weight: 600; }
 tr.detail > td { background: var(--page); }
@@ -74,6 +73,7 @@ tr.group-row > td:first-child { font-weight: 600; }
 .box { min-width: 0; overflow-wrap: anywhere; }
 details > summary { cursor: pointer; color: var(--accent); }
 
+[hidden] { display: none; }
 .box { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px;
   margin: 0 0 14px; }
 .box.alarm { border-left: 4px solid var(--alarm); }
@@ -85,7 +85,6 @@ details > summary { cursor: pointer; color: var(--accent); }
   .actions .why, .actions .go { grid-column: 2; }
   .breakin .go, .actions .go { justify-content: flex-start; }
   .tabs button { padding: 4px 8px; }
-  .tabs { position: static; }
   table, tbody, tr, td { display: block; width: 100%; }
   thead { display: none; }
   td { border-top: 0; padding: 2px 10px; }
@@ -97,5 +96,5 @@ details > summary { cursor: pointer; color: var(--accent); }
   :root { --page: #fff; --surface: #fff; --ink: #000; --soft: #333; --line: #999; --alarm: #900; }
   .tabs, .chips, .controls, .pager, .go, header button { display: none; }
   .panel[hidden] { display: block; }
-  .panels { min-height: 0; }
+
 }

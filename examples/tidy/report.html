@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-ojjtBmwy2bfow2fwkYqdJkbduebxc4QKuDZlXkIQQqA='; script-src 'sha256-qNNZKZatfAfOpDOcUde0BhecsOqD5xr9XcCBnTumOQo='; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-C9MhT3NmSI24R6uB8ehufej04WbDYLLplJbuonIgfyA='; script-src 'sha256-yFsBIyRyHRr91oDfMrVUqzdhnstNDv2+fxyJCA1ZzCc='; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>AWS blast radius check (private)</title>
@@ -51,14 +51,13 @@ header { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: baseline; j
 .actions > li:first-child { border-top: 0; }
 .actions .rank { font-weight: 650; }
 .actions .why { min-width: 0; overflow-wrap: anywhere; }
-.drawer { grid-column: 1 / -1; min-width: 0; overflow-wrap: anywhere; }
-.drawer[hidden] { display: none; }
+.attack { display: block; }
+.role-detail { columns: 2 30em; column-gap: 28px; }
+.role-detail h3 { break-after: avoid; }
 .how li { margin: 3px 0; }
 
-.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 22px 0 10px; padding: 8px 0;
-  border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--page); z-index: 1; }
-/* A short tab must not make the page jump. */
-.panels { min-height: 100vh; }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; padding: 8px 0;
+  border-bottom: 1px solid var(--line); }
 .tabs button[aria-selected="true"], .chips button[aria-pressed="true"] {
   background: var(--ink); color: var(--page); border-color: var(--ink); }
 .panel[hidden] { display: none; }
@@ -68,7 +67,7 @@ header { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: baseline; j
 table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--line); }
 th, td { text-align: left; vertical-align: top; padding: 7px 10px; border-top: 1px solid var(--line); }
 td { overflow-wrap: anywhere; }
-@media (min-width: 621px) { th:first-child { width: 16%; min-width: 13em; } }
+@media (min-width: 621px) { th:first-child { width: 28%; min-width: 13em; } }
 th { font-weight: 600; font-size: 13px; }
 th button { border: 0; padding: 0; background: none; font-weight: 600; }
 tr.detail > td { background: var(--page); }
@@ -82,6 +81,7 @@ tr.group-row > td:first-child { font-weight: 600; }
 .box { min-width: 0; overflow-wrap: anywhere; }
 details > summary { cursor: pointer; color: var(--accent); }
 
+[hidden] { display: none; }
 .box { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px;
   margin: 0 0 14px; }
 .box.alarm { border-left: 4px solid var(--alarm); }
@@ -93,7 +93,6 @@ details > summary { cursor: pointer; color: var(--accent); }
   .actions .why, .actions .go { grid-column: 2; }
   .breakin .go, .actions .go { justify-content: flex-start; }
   .tabs button { padding: 4px 8px; }
-  .tabs { position: static; }
   table, tbody, tr, td { display: block; width: 100%; }
   thead { display: none; }
   td { border-top: 0; padding: 2px 10px; }
@@ -105,7 +104,7 @@ details > summary { cursor: pointer; color: var(--accent); }
   :root { --page: #fff; --surface: #fff; --ink: #000; --soft: #333; --line: #999; --alarm: #900; }
   .tabs, .chips, .controls, .pager, .go, header button { display: none; }
   .panel[hidden] { display: block; }
-  .panels { min-height: 0; }
+
 }
 </style>
 </head>
@@ -115,7 +114,9 @@ details > summary { cursor: pointer; color: var(--accent); }
 <script>"use strict";
 // Everything from the AWS account is written with textContent (through el), never as HTML.
 const D = JSON.parse(document.getElementById("data").textContent);
-let pageSize = 25;
+// Rows that fit on one screen, so a tab is paged instead of scrolled.
+const fit = () => innerWidth <= 620 ? 3 : Math.max(5, Math.floor((innerHeight - 460) / 52));
+let pageSize = fit();
 const redraws = [];
 
 function el(tag, props, ...children) {
@@ -140,12 +141,11 @@ function focusAgain(host, index) {
   if (index >= 0) host.querySelectorAll("button, summary")[index]?.focus();
 }
 
-// A table with search, sort, pages and rows that open. spec.rows() gives the rows to show.
+// A table with search, sort and pages. An opened row takes the whole table, so nothing scrolls far.
 function table(spec) {
   const host = el("div");
   const body = el("div");
-  const open = new Set();
-  let page = 0, query = "", sort = null, down = false;
+  let open = null, page = 0, query = "", sort = null, down = false;
   function draw() {
     const focused = focusIndex(body);
     let rows = spec.rows();
@@ -154,7 +154,11 @@ function table(spec) {
       const value = spec.columns[sort].sort;
       rows = [...rows].sort((a, b) => (value(a) > value(b) ? 1 : value(a) < value(b) ? -1 : 0) * (down ? -1 : 1));
     }
-    const pages = Math.max(1, Math.ceil(rows.length / pageSize));
+    const key = row => spec.key ? spec.key(row) : row;
+    // spec.share shrinks the page for tables whose rows are tall.
+    const size = spec.share ? Math.max(3, Math.floor(pageSize * spec.share)) : pageSize;
+    const opened = spec.detail && pageSize !== Infinity ? rows.find(r => key(r) === open) : undefined;
+    const pages = Math.max(1, Math.ceil(rows.length / size));
     page = Math.min(page, pages - 1);
     const head = el("tr", null, spec.columns.map((c, i) => el("th", { scope: "col" }, c.sort
       ? button(c.title + (sort === i ? (down ? " (high to low)" : " (low to high)") : ""), () => {
@@ -162,22 +166,21 @@ function table(spec) {
       })
       : c.title)));
     const lines = [];
-    rows.slice(page * pageSize, (page + 1) * pageSize).forEach(row => {
-      const key = spec.key ? spec.key(row) : row;
-      const toggle = () => { open.has(key) ? open.delete(key) : open.add(key); draw(); };
+    (opened === undefined ? rows.slice(page * size, (page + 1) * size) : [opened]).forEach(row => {
+      const toggle = () => { open = open === key(row) ? null : key(row); draw(); };
       lines.push(el("tr", { class: spec.rowClass ? spec.rowClass(row) : null }, spec.columns.map((c, i) =>
         el("td", { "data-label": i ? c.title : null }, i === 0 && spec.detail
-          ? button(c.cell(row), toggle,
-            { class: "open", "aria-expanded": String(open.has(key)) })
+          ? button(c.cell(row), toggle, { class: "open", "aria-expanded": String(opened !== undefined) })
           : c.cell(row)))));
-      if (spec.detail && open.has(key)) {
+      if (opened !== undefined) {
         lines.push(el("tr", { class: "detail" }, el("td", { colspan: spec.columns.length }, spec.detail(row))));
       }
     });
-    const pager = pages > 1 ? el("div", { class: "pager" },
-      button("Previous", () => { page = Math.max(0, page - 1); draw(); }),
-      "Page " + (page + 1) + " of " + pages + ", " + rows.length + " rows",
-      button("Next", () => { page = Math.min(pages - 1, page + 1); draw(); })) : null;
+    const pager = opened !== undefined ? button("Back to the list", () => { open = null; draw(); })
+      : pages > 1 ? el("div", { class: "pager" },
+        button("Previous", () => { page = Math.max(0, page - 1); draw(); }),
+        "Page " + (page + 1) + " of " + pages + ", " + rows.length + " rows",
+        button("Next", () => { page = Math.min(pages - 1, page + 1); draw(); })) : null;
     body.replaceChildren(rows.length
       ? el("table", null, el("thead", null, head), el("tbody", null, lines))
       : soft(spec.empty || "Nothing matches."), pager || "");
@@ -186,12 +189,12 @@ function table(spec) {
   if (spec.search) {
     host.append(el("div", { class: "controls" },
       el("input", { type: "search", placeholder: "Search", "aria-label": "Search this table",
-        oninput: e => { query = e.target.value.toLowerCase(); page = 0; draw(); } })));
+        oninput: e => { query = e.target.value.toLowerCase(); page = 0; open = null; draw(); } })));
   }
   host.append(body);
   draw();
   redraws.push(draw);
-  host.redraw = () => { page = 0; draw(); };
+  host.redraw = () => { page = 0; open = null; draw(); };
   return host;
 }
 const column = (title, cell, sort) => ({ title, cell, sort: sort === false ? null : sort || (r => String(cell(r))) });
@@ -209,10 +212,11 @@ const usedBy = r => r.internet ? "Exposed server" : r.pod ? "Pod or EKS node"
 
 function roleDetail(r) {
   const sentences = [...Object.values(r.can), ...Object.values(r.limited)];
-  return el("div", null,
+  return el("div", { class: "role-detail" },
     el("h3", null, "What it can do"), list(sentences.map(s => "This role " + s + ".")),
     r.grants.length ? [el("h3", null, "Permissions behind it"), table({
       rows: () => r.grants,
+      share: 0.34,
       columns: [
         column("For", g => label[g.right] || g.right),
         column("Policy", g => g.policy || "no name"),
@@ -255,6 +259,7 @@ function changesPanel() {
     el("option", { value: "" }, text),
     [...new Set(D.changes.map(c => c[field]))].sort().map(v => el("option", { value: v }, short(v))));
   const view = table({
+    share: 0.34,
     rows: () => D.changes.filter(c => (!person || c.who === person) && (!event || c.event === event)),
     search: c => c.who + " " + c.event + " " + c.targets.join(" ") + " " + c.from.join(" "),
     empty: "No matching changes were seen in the searches that ran.",
@@ -382,25 +387,16 @@ function rolesView() {
   });
 }
 
-const whoViews = [
+const whoViews = () => [
   ["roles", "Roles", rolesView],
   ["people", "People", () => D.people === null ? soft("People were not checked.")
     : el("div", null, soft("AWS users only. People who sign in another way use roles."), peopleTable())],
   ["keys", "Access keys", () => D.keys === null ? soft("Not checked: users could not be read.")
     : el("div", null, soft("Active keys older than 90 days."), keyTable())],
 ];
-const whoParts = {};
-
-function whoPanel() {
-  const chips = el("div", { class: "chips switch", role: "group", "aria-label": "Show" }, whoViews.map(([id, text]) =>
-    button(text, () => go("#who=" + id), { "data-who": id })));
-  for (const [id, , make] of whoViews) whoParts[id] = el("div", null, make());
-  return el("div", null, chips, whoViews.map(([id]) => whoParts[id]));
-}
-
 // ------------------------------------------------------------- what is reachable
 
-function reachPanel() {
+function reachViews() {
   const groups = new Map();
   D.servers.forEach(i => {
     const key = JSON.stringify([i.cluster || i.group || i.name || i.id, i.region, i.role || ""]);
@@ -413,9 +409,8 @@ function reachPanel() {
   const serverRows = w => (w.type === "EKS nodes" || w.type === "EC2 servers") && w.exposed !== "No running server seen";
   const apps = D.workloads.filter(w => !serverRows(w))
     .sort((a, b) => (a.exposed === "Not known") - (b.exposed === "Not known"));
-  return el("div", null,
-    el("h3", null, "Server groups"),
-    table({
+  return [
+    ["groups", "Server groups", () => table({
       rows: () => rows,
       search: g => g.app + " " + g.role + " " + g.servers.map(i => i.id + " " + i.name).join(" "),
       empty: "No running EC2 server was seen in the regions that could be read.",
@@ -430,16 +425,18 @@ function reachPanel() {
         const images = D.workloads.filter(w => serverRows(w) && w.app === g.app && w.role === g.role)
           .flatMap(w => w.images || []);
         return el("div", null, serverTable(g.servers),
-          images.length ? [el("h3", null, "Images pulled"), list(images)] : null,
+          images.length ? [el("h3", null, "Images pulled"), table({ rows: () => images, share: 0.34,
+            columns: [column("Image", n => n)] })] : null,
           roleOf(g.role) ? roleDetail(roleOf(g.role)) : null);
       },
-    }),
-    el("h3", null, "Apps and the roles they use"),
+    })],
+    ["apps", "Apps and their roles", () => el("div", null,
     soft("Which pods (running apps) sit behind a service is not known. Lambda and ECS were not checked."),
     D.seen_days ? soft("\"Seen\" covers the last " + D.seen_days + " days of the activity log. Empty does not mean unused.") : null,
     D.seen_window.length ? list(D.seen_window) : null,
     table({
       rows: () => apps,
+      share: 0.56,
       search: w => [w.app, w.type, w.role, w.exposed, canDo(w.role), w.seen].join(" "),
       empty: "No app was seen.",
       rowClass: () => "workload-row",
@@ -454,37 +451,34 @@ function reachPanel() {
       detail: w => el("div", null, roleOf(w.role) ? roleDetail(roleOf(w.role)) : soft(w.role
         ? "Nothing was flagged for the role " + w.role + ". This does not mean it is safe."
         : "Which role serves this is not known without Kubernetes access.")),
-    }));
+    }))],
+  ];
 }
 
 // ------------------------------------------------------------- activity
 
-function activityPanel() {
-  const changed = el("div", null, el("h3", null, "Account changes"), changesPanel());
-  if (!D.signs.length) {
-    return el("div", null, soft("No sign of a break-in was seen."), changed);
-  }
-  return el("div", null,
-    el("h3", null, "Break-in evidence"),
-    el("div", { class: D.breakin.state === "red" ? "box alarm" : "box" },
-      soft("Your own team can cause these too. Check each one."), list(D.signs.map(s => s.text))),
-    D.identities.map(i => el("section", { class: "box" },
-      el("h3", null, i.who),
-      soft("Actions from " + i.from + " to " + i.to + "."),
-      el("h3", null, "Access keys"),
-      i.keys.length ? list(i.keys.map(k => "Key ending " + k.end + ": " + k.state))
-        : soft(i.key_note || "No key to show."),
-      el("h3", null, "Came from"), soft(i.sources.join(", ") || "none seen"),
-      el("h3", null, "Day by day"),
-      table({
-        rows: () => i.days,
-        empty: "Nothing was seen.",
-        columns: [column("Day", d => el("span", { class: "nowrap" }, d.day), d => d.day),
-          column("Worked", d => events(d.worked), false),
-          column("Refused or failed", d => events(d.refused), false)],
-      }),
-      el("h3", null, "What to do next"), list(i.next))),
-    el("details", null, el("summary", null, "Account changes (" + D.changes.length + ")"), changesPanel()));
+const evidence = i => el("div", null,
+  soft("Actions from " + i.from + " to " + i.to + ". Came from: " + (i.sources.join(", ") || "none seen") + "."),
+  i.keys.length ? list(i.keys.map(k => "Key ending " + k.end + ": " + k.state)) : soft(i.key_note || "No key to show."),
+  table({
+    rows: () => i.days,
+    share: 0.34,
+    empty: "Nothing was seen.",
+    columns: [column("Day", d => el("span", { class: "nowrap" }, d.day), d => d.day),
+      column("Worked", d => events(d.worked), false),
+      column("Refused or failed", d => events(d.refused), false)],
+  }),
+  el("h3", null, "What to do next"), list(i.next));
+
+function activityViews() {
+  const changes = ["changes", "Account changes", changesPanel];
+  if (!D.signs.length) return [changes];
+  return [
+    ["signs", "Signs", () => el("div", { class: D.breakin.state === "red" ? "box alarm" : "box" },
+      soft("Your own team can cause these too. Check each one."), list(D.signs.map(s => s.text)))],
+    ...D.identities.map((i, n) => ["user" + n, short(i.who), () => evidence(i)]),
+    changes,
+  ];
 }
 
 // ------------------------------------------------------------- coverage
@@ -508,116 +502,124 @@ function threatPanel() {
     }) : soft("No open alert was read."));
 }
 
-const notChecked = el("h3", { tabindex: "-1" }, "Not checked");
-
-function coveragePanel() {
-  return el("div", null,
-    el("h3", null, "Threat alarms (GuardDuty)"), threatPanel(),
-    el("h3", null, "Activity log (CloudTrail)"),
-    D.trails.length ? list(D.trails.map(t => t.name + ": "
-      + (t.logging === null ? "status not checked" : t.logging ? "recording" : "NOT recording")))
-      : soft("No trail was seen."),
-    el("h3", null, "Terraform state bucket"), statePanel(),
-    notChecked,
-    table({
-      rows: () => D.missed,
-      search: m => m.what + " " + m.why,
-      empty: "Every read worked. The limits below still apply.",
-      columns: [column("What", m => m.what), column("Why", m => m.why), column("Region", m => m.regions.join(", "))],
-    }),
-    D.switched_off.length ? soft(plural(D.switched_off.length, "region is", "regions are")
-      + " switched off and not checked.") : null,
-    D.scope.map(line => el("p", null, line)),
-    D.others.length ? [el("h3", null, "Other accounts, not checked"), table({
+function coverageViews() {
+  return [
+    ["missed", "Not checked", () => el("div", null,
+      table({
+        rows: () => D.missed,
+        share: 0.34,
+        search: m => m.what + " " + m.why,
+        empty: "Every read worked. The limits still apply.",
+        columns: [column("What", m => m.what), column("Why", m => m.why), column("Region", m => m.regions.join(", "))],
+      }),
+      D.switched_off.length ? soft(plural(D.switched_off.length, "region is", "regions are")
+        + " switched off and not checked.") : null,
+      D.scope.map(line => el("p", null, line)))],
+    D.others.length ? ["others", "Other accounts", () => table({
       rows: () => D.others,
       search: a => a.name + " " + a.id,
       columns: [column("Account", a => a.name), column("ID", a => a.id)],
     })] : null,
-    el("details", null, el("summary", null, "What this check never covers"), list(D.limits)));
+    ["alarms", "Threat alarms", threatPanel],
+    ["log", "Activity log", () => D.trails.length ? list(D.trails.map(t => t.name + " (CloudTrail): "
+      + (t.logging === null ? "status not checked" : t.logging ? "recording" : "NOT recording")))
+      : soft("No activity log (trail) was seen.")],
+    ["state", "Terraform state", statePanel],
+    ["never", "Never covered", () => list(D.limits)],
+  ].filter(Boolean);
 }
 
 // ------------------------------------------------------------- page
 
-const panels = [
-  ["who", "Who has access", whoPanel],
-  ["reach", "What is reachable", reachPanel],
-  ["activity", "Activity", activityPanel],
-  ["coverage", "Coverage", coveragePanel],
-];
 const tabs = el("div", { class: "tabs", role: "tablist" });
-const sections = {};
-const drawers = {};
-let shownTab = "who";
+const sections = {}, parts = {};
+const TAB_FOR = { roles: "who", people: "who", keys: "who", servers: "reach", regions: "coverage", names: "coverage" };
+let shownTab = "fix";
+
+// A tab with a row of buttons that picks one view at a time.
+function views(tab, list_) {
+  const part = parts[tab] = { current: list_[0][0], views: {} };
+  const chips = list_.length > 1 ? el("div", { class: "chips" }, list_.map(([id, text]) =>
+    button(text, () => go("#" + tab + "=" + id), { "data-view": id }))) : null;
+  for (const [id, , make] of list_) part.views[id] = el("div", null, make());
+  return el("div", null, chips, Object.values(part.views));
+}
+
+// What an action or the break-in line opens: its rows or its steps, and the way back.
+function focusView(mode, id) {
+  const a = id === "breakin" ? D.breakin : D.actions.find(x => x.id === id);
+  return el("div", null,
+    button("\u2190 Back to Fix first", () => go("#")),
+    el("h2", null, id === "breakin" ? "How to respond" : a.title),
+    id === "breakin" ? el("p", null, a.text) : [el("p", null, a.why + "."), soft("Attack: " + a.attack),
+      mode === "fix" ? button("How to fix", () => go("#how=" + id))
+        : button("See them (" + a.count + ")", () => go("#fix=" + id))],
+    mode === "how" ? el("ol", { class: "how" }, a.how.map(s => el("li", null, s))) : actionList(a));
+}
 
 // Every view has an address (#fix=full, #who=people), so Back works and a view can be linked.
 function route() {
   const [name, value] = location.hash.slice(1).split("=");
-  // Changing tabs leaves an open list as it is, so the page does not jump.
-  const lists = !name || name === "fix" || name === "how" ? Object.entries(drawers) : [];
-  for (const [id, d] of lists) {
-    const mode = value === id && (name === "fix" || name === "how") ? name : "";
-    if (d.mode !== mode) {
-      d.mode = mode;
-      d.body.replaceChildren(...(mode === "fix" ? [actionList(d.action)]
-        : mode === "how" ? [el("ol", { class: "how" }, d.action.how.map(s => el("li", null, s)))] : []));
-      d.body.hidden = !mode;
-    }
-    for (const [key, b] of Object.entries(d.buttons)) b.setAttribute("aria-expanded", String(mode === key));
+  const action = D.actions.find(a => a.id === value) || (value === "breakin" && D.breakin.how.length ? D.breakin : null);
+  const focus = (name === "fix" && action && value !== "breakin") || (name === "how" && action) ? name : "";
+  shownTab = focus ? value === "breakin" ? "activity" : TAB_FOR[action.kind] : sections[name] ? name : "fix";
+  for (const [id, s] of Object.entries(sections)) {
+    s.node.hidden = id !== shownTab;
+    s.focus.replaceChildren(...(focus && id === shownTab ? [focusView(focus, value)] : []));
+    s.normal.hidden = Boolean(focus) && id === shownTab;
   }
-  const tab = name === "missed" ? "coverage" : panels.some(p => p[0] === name) ? name : null;
-  if (tab) shownTab = tab;
-  for (const [key] of panels) sections[key].hidden = key !== shownTab;
+  const part = parts[shownTab];
+  if (part) {
+    if (name === shownTab && part.views[value]) part.current = value;
+    for (const [id, node] of Object.entries(part.views)) node.hidden = id !== part.current;
+    for (const b of sections[shownTab].node.querySelectorAll("[data-view]")) {
+      b.setAttribute("aria-pressed", String(b.dataset.view === part.current));
+    }
+  }
   for (const t of tabs.children) {
     t.setAttribute("aria-selected", String(t.dataset.tab === shownTab));
     t.setAttribute("tabindex", t.dataset.tab === shownTab ? "0" : "-1");
   }
-  const who = name === "who" && whoParts[value] ? value : shownWho;
-  shownWho = who;
-  for (const [id] of whoViews) whoParts[id].hidden = id !== who;
-  for (const b of document.querySelectorAll("[data-who]")) b.setAttribute("aria-pressed", String(b.dataset.who === who));
 }
-let shownWho = "roles";
 
-function go(hash, jump) {
+function go(hash) {
   history.pushState(null, "", hash || "#");
   route();
-  if (jump === "tab") { tabs.scrollIntoView(); sections[shownTab].focus({ preventScroll: true }); }
-  if (jump === "missed") { notChecked.scrollIntoView(); notChecked.focus({ preventScroll: true }); }
-}
-
-// One action or the break-in line: buttons, and the place under them that they fill.
-function drawer(id, action, wanted) {
-  const body = el("div", { class: "drawer" });
-  body.hidden = true;
-  const d = drawers[id] = { action, body, mode: "", buttons: {} };
-  for (const [mode, text] of wanted) {
-    d.buttons[mode] = button(text, () => go(d.mode === mode ? "#" : "#" + mode + "=" + id), { "aria-expanded": "false" });
-  }
-  return d;
+  scrollTo(0, 0);
 }
 
 function breakinBox() {
   const b = D.breakin;
   if (b.state === "none") return el("p", { class: "soft" }, b.text);
-  const d = drawer("breakin", b, [["how", "How to respond"]]);
   return el("div", { class: "breakin " + b.state },
     el("p", null, b.state === "red" ? "! " + b.text : b.text),
-    el("div", { class: "go" }, button("Evidence", () => go("#activity", "tab")), d.buttons.how),
-    d.body);
+    el("div", { class: "go" }, button("Evidence", () => go("#activity")),
+      button("How to respond", () => go("#how=breakin"))));
 }
 
 function actionRows() {
-  if (!D.actions.length) return soft("Nothing in the checks that ran made this list. Read what was not checked.");
-  return el("ol", { class: "actions" }, D.actions.map((a, n) => {
-    const d = drawer(a.id, a, [["fix", "See them (" + a.count + ")"], ["how", "How to fix"]]);
-    return el("li", { "data-action": a.id, "data-count": a.count },
+  if (!D.actions.length) {
+    return soft("Nothing this check saw calls for action. That is not the same as safe. Read what was not checked.");
+  }
+  return el("ol", { class: "actions" }, D.actions.map((a, n) =>
+    el("li", { "data-action": a.id, "data-count": a.count },
       el("span", { class: "rank" }, String(n + 1)),
       el("strong", null, a.title),
-      el("span", { class: "why" }, a.why),
-      el("span", { class: "go" }, d.buttons.fix, d.buttons.how),
-      d.body);
-  }));
+      el("span", { class: "why" }, a.why + ".", el("span", { class: "soft attack" }, "Attack: " + a.attack)),
+      el("span", { class: "go" }, button("See them (" + a.count + ")", () => go("#fix=" + a.id)),
+        button("How to fix", () => go("#how=" + a.id))))));
 }
+
+const fixPanel = () => el("div", null, breakinBox(),
+  soft("A role is a set of permissions that apps borrow. Full control means it can do anything."), actionRows());
+
+const panels = [
+  ["fix", "Fix first", fixPanel],
+  ["who", "Who has access", () => views("who", whoViews())],
+  ["reach", "What is reachable", () => views("reach", reachViews())],
+  ["activity", "Activity", () => views("activity", activityViews())],
+  ["coverage", "Coverage", () => views("coverage", coverageViews())],
+];
 
 function arrows(e) {
   const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
@@ -625,42 +627,38 @@ function arrows(e) {
   const all = [...tabs.children];
   const next = all[(all.findIndex(t => t.dataset.tab === shownTab) + step + all.length) % all.length];
   e.preventDefault();
-  go("#" + next.dataset.tab);
+  go(next.dataset.tab === "fix" ? "#" : "#" + next.dataset.tab);
   next.focus();
 }
 
 function start() {
   for (const [id, name, make] of panels) {
-    tabs.append(button(name, () => go("#" + id), { role: "tab", "data-tab": id, "aria-controls": id }));
-    sections[id] = el("section", { class: "panel", id: "panel-" + id, tabindex: "-1", role: "tabpanel",
-      "aria-label": name }, make());
-    tabs.lastChild.setAttribute("aria-controls", "panel-" + id);
+    tabs.append(button(name, () => go(id === "fix" ? "#" : "#" + id),
+      { role: "tab", "data-tab": id, "aria-controls": "panel-" + id }));
+    const normal = el("div", null, make()), focus = el("div");
+    sections[id] = { normal, focus, node: el("section", { class: "panel", id: "panel-" + id, tabindex: "-1",
+      role: "tabpanel", "aria-label": name }, focus, normal) };
   }
   tabs.addEventListener("keydown", arrows);
   document.getElementById("app").replaceChildren(el("main", null,
     el("header", null,
       el("h1", null, "AWS check: account " + D.account + ", " + D.time.slice(0, 10)),
-      button("What was not checked", () => go("#missed", "missed"))),
+      button("What was not checked", () => go("#coverage=missed"))),
     el("p", { class: "soft" }, D.scope.join(" "), " Keep this page private."),
     D.gaps.map(g => el("p", { class: "mark" }, g)),
-    breakinBox(),
-    el("h2", null, "Fix first"),
-    soft("A role is a set of permissions that apps borrow. Full control means it can do anything."),
-    actionRows(),
     tabs,
-    el("div", { class: "panels" }, panels.map(([id]) => sections[id])),
+    Object.values(sections).map(s => s.node),
     el("p", { class: "soft" }, "Checked by " + short(D.identity) + " at " + D.time + " in "
       + plural(D.regions.length, "region", "regions") + ". ",
       "Not finding something does not mean it is not there. ",
       el("a", { href: D.guide, rel: "noreferrer" }, "Read the guide"), ".")));
   route();
-  document.querySelector("button[aria-expanded=true]")?.closest("li")?.scrollIntoView();
 }
 
 window.addEventListener("popstate", route);
 window.addEventListener("hashchange", route);
 window.addEventListener("beforeprint", () => { pageSize = Infinity; redraws.forEach(d => d()); });
-window.addEventListener("afterprint", () => { pageSize = 25; redraws.forEach(d => d()); });
+window.addEventListener("afterprint", () => { pageSize = fit(); redraws.forEach(d => d()); });
 start();
 </script>
 </body>

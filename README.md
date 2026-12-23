@@ -19,7 +19,7 @@ People and roles that can take full control of the account come first. That mean
 3. What can be reached from the internet: public load balancers (classic, application and network), named after the Kubernetes service or ingress where AWS tags show it, and servers with a public IP. The dashboard's "What is reachable" tab lists server groups, then each app, its role and whether it is exposed. The pods behind a service are not known without Kubernetes access. From CloudTrail, for the last 7 days only, it also shows which service account took which role and which images each running server pulled.
    Also EC2 and EKS metadata service settings, and pod roles where AWS shows them.
 4. Which roles can read your Terraform state bucket, if you name it.
-5. What to fix first. `report.md` names up to five, with the guide step for each. The dashboard lists every action in a fixed order, each with its numbers, the rows behind it and how to fix it.
+5. What to fix first. Something is suggested only when this account's own data makes it matter, with what was seen and the attack it assumes. For example, threat alarms are suggested only for regions where servers run or where calls were already refused. `report.md` names up to five; the dashboard lists them all, with the rows behind each and how to fix it.
 
 It checks one account. At the top it says if no EC2 servers or EKS clusters were found, and names the other accounts in your AWS organisation that were not checked, if your identity may list them.
 

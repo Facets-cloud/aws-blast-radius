@@ -1269,9 +1269,8 @@ def names(items, limit=6):
 
 
 def top_five(data):
-    """One entry per kind of problem, most urgent first: (rank, title, why, step, count, tab, filter)."""
+    """Signs of a break-in, then the dashboard's actions: (rank, title, why, step, count, id, "")."""
     out = []
-    roles = data["roles"] or []
     theft = [s for s in data["signs"] if s["kind"] < 2]
     if theft:
         active = [f"{end} of {role_name(a['who'])}" for a in data["activity"]
@@ -1280,6 +1279,7 @@ def top_five(data):
         why = f"{len(theft)} sign(s), last on {max(s['last'] for s in theft)[:10]}"
         if active:
             why += f". Still active: key ending {', '.join(active)}. Switch it off if you cannot explain this"
+        why += "."
         out.append((0, "Check for a stolen key or break-in: "
                     + names(list(dict.fromkeys(s["label"] for s in theft))), why, "If you find something",
                     len(theft), "signs", ""))
@@ -1287,62 +1287,21 @@ def top_five(data):
     if silenced:
         out.append((0.5, "Check who turned off logging or threat alarms (GuardDuty): "
                     + names(list(dict.fromkeys(s["label"] for s in silenced))),
-                    f"attackers do this to hide. Your own team may too. Last on {max(s['last'] for s in silenced)[:10]}",
+                    f"attackers do this to hide. Your own team may too. Last on {max(s['last'] for s in silenced)[:10]}.",
                     "If you find something", len(silenced), "signs", ""))
-    exposed = [r for r in roles if r["internet_facing"] and set(r["risks"]) - {"shared", "any_resource"}]
-    if exposed:
-        out.append((1, f"Cut what internet-facing apps can do. Roles: {names([r['role'] for r in exposed])}",
-                    "breaking into the app gives all of this access", "Step 2, then Step 4",
-                    len(exposed), "roles", "internet"))
-    off = [r for r, e in data["guardduty"].items() if e["status"] == "off"]
-    if off:
-        out.append((2, f"Turn on threat alarms (GuardDuty) in {len(off)} region(s): {names(off)}",
-                    "nothing is watching for stolen keys there", "Step 1", len(off), "guardduty", ""))
-    if data["trails"] and any(t["logging"] is False for t in data["trails"]):
-        out.append((2, "Turn the activity log (CloudTrail) back on for: "
-                    + names([t["name"] for t in data["trails"] if t["logging"] is False]),
-                    "it is not recording", "Step 1",
-                    sum(t["logging"] is False for t in data["trails"]), "guardduty", ""))
-    state = data["state_bucket"]
-    readers = [r["role"] for r in state.get("roles", []) if r["app"] and not r["conditional"]]
-    if readers:
-        out.append((3, f"Stop apps reading the Terraform state file. Roles: {names(readers)}",
-                    "it can hold passwords and keys", "Step 3", len(readers), "state", ""))
-    open_nodes = [i for i in data["instances"] if i["metadata_on"] and i["profile"]
-                  and (i["tokens"] != "required" or (i["cluster"] and (i["hops"] or 2) > 1))]
-    if open_nodes:
-        out.append((4, f"Protect the role keys on {len(open_nodes)} server(s): "
-                    + names([i["name"] or i["id"] for i in open_nodes]),
-                    "they are easy to steal through the server's metadata service (version 1 or a hop limit "
-                    "above 1). Test first, apps can break", "Step 2 (On EKS, block the node's role)",
-                    len(open_nodes), "servers", ""))
-    full = [r["role"] for r in roles if "admin" in r["risks"]]
-    if full:
-        out.append((0.7, f"Take full control away from: {names(full)}",
-                    "these roles can give themselves any permission", "Step 2, then Step 4",
-                    len(full), "roles", "full"))
-    people = [u["user"] for u in data.get("admin_users", [])]
-    if people:
-        out.append((0.65, f"Check who needs full control: {names(people)}",
-                    "one stolen password or key of theirs is enough to take over the account",
-                    "Step 2", len(people), "people", ""))
-    web = [r["role"] for r in roles if "web" in r["risks"]]
-    if web:
-        out.append((5, f"Limit who can sign in to these roles: {names(web)}",
-                    "any sign-in from the provider can use them", "Step 2", len(web), "roles", "web"))
-    outside = [r["role"] for r in roles if "outside" in r["risks"]]
-    if outside:
-        out.append((6, f"Check who outside the account can use: {names(outside)}",
-                    "another account can use these roles", "Step 2", len(outside), "roles", "outside"))
-    if data["old_keys"]:
-        out.append((7, f"Replace {len(data['old_keys'])} old access key(s) of: "
-                    + names(sorted({k['user'] for k in data['old_keys']})),
-                    "old keys still work if they leak", "Step 2", len(data["old_keys"]), "keys", ""))
-    shared = [r["role"] for r in roles if "shared" in r["risks"]]
-    if shared:
-        out.append((8, f"Give each app its own role instead of: {names(shared)}",
-                    "each app gets all the access of a shared role", "Step 5",
-                    len(shared), "roles", "shared"))
+    # Everything else is the dashboard's own list, so the two reports never disagree.
+    steps = {"logging": "Step 1", "guardduty": "Step 1", "full": "Step 2, then Step 4",
+             "exposed": "Step 2, then Step 4", "state": "Step 3", "shared": "Step 5",
+             "metadata": "Step 2 (On EKS, block the node's role)"}
+    servers = {i["id"]: i["name"] or i["id"] for i in data["instances"]}
+    for place, found in enumerate(dashboard.actions(data, dashboard.role_rows(data)), 1):
+        shown = found["rows"]
+        if found["id"] == "keys":
+            shown = sorted({k["user"] for k in data["old_keys"]})
+        elif found["kind"] == "servers":
+            shown = [servers[i] for i in shown]
+        out.append((place, f"{found['title']}: {names(shown)}", f"{found['why']}. Attack: {found['attack']}",
+                    steps.get(found["id"], "Step 2"), found["count"], found["id"], ""))
     return sorted(out)[:5]
 
 
@@ -1442,7 +1401,7 @@ def render(data):
     if not data["top"]:
         lines += ["Nothing in the checks that ran made this list. Read what could not be checked below.", ""]
     for n, item in enumerate(data["top"], 1):
-        lines += [f"{n}. **{item['title']}.** Why: {item['why']}. Guide: {item['step']}."]
+        lines += [f"{n}. **{item['title']}.** Why: {item['why']} Guide: {item['step']}."]
 
     lines += ["", "## Signs of a break-in", "", "### Threat alarms (GuardDuty)", ""]
     for region, entry in data["guardduty"].items():

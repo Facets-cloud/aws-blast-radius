@@ -29,9 +29,9 @@ Actions in the activity log (CloudTrail) from 2026-12-19 to 2026-12-21.
 
 1. **Check for a stolen key or break-in: `image-resizer`.** Why: 1 sign(s), last on 2026-12-20. Guide: If you find something.
 2. **Check who turned off logging or threat alarms (GuardDuty): `ci-uploader`.** Why: attackers do this to hide. Your own team may too. Last on 2026-12-20. Guide: If you find something.
-3. **Take full control away from: `deploy-admin`.** Why: these roles can give themselves any permission. Guide: Step 2, then Step 4.
-4. **Cut what internet-facing apps can do. Roles: `image-resizer`.** Why: breaking into the app gives all of this access. Guide: Step 2, then Step 4.
-5. **Turn on threat alarms (GuardDuty) in 1 region(s): `eu-west-1`.** Why: nothing is watching for stolen keys there. Guide: Step 1.
+3. **Turn the activity log back on: `org-trail`.** Why: 1 log (CloudTrail) not recording. Attack: An attacker turns the log off so you cannot see what they did. Guide: Step 1.
+4. **Take full control away from roles: `deploy-admin`.** Why: 1 role with a way in: 1 run by an AWS service. Attack: Someone breaks into that server, app or account and then controls your whole account. Guide: Step 2, then Step 4.
+5. **Protect servers open to the internet: `image-resizer`.** Why: 1 of 1 open server has a role that can do harm. Of those roles, 1 can read secrets, 1 can read any stored file, 1 can change or copy a lot. Attack: Someone breaks into the app on the server and uses its role. Ports were not checked. Guide: Step 2, then Step 4.
 
 ## Signs of a break-in
 
