@@ -199,6 +199,7 @@ def page_data(data, guide):
         "state": data.get("state_bucket", {}),
         "servers": data.get("instances", []),
         "workloads": data.get("workloads", []),
+        "seen_days": data.get("seen", {}).get("days"),
         "missed": missed,
         "limits": [plain(i["why"]) for i in data.get("not_checked", []) if i["what"] == "limit"],
     }

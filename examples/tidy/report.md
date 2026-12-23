@@ -1,6 +1,6 @@
 # AWS blast radius check
 
-Account `111122223333`, checked as `arn:aws:sts::111122223333:assumed-role/security-audit/priya` on 2026-12-23 08:47 UTC.
+Account `111122223333`, checked as `arn:aws:sts::111122223333:assumed-role/security-audit/priya` on 2026-12-23 08:50 UTC.
 Regions checked: eu-west-1, us-east-1.
 
 Only account 111122223333 was checked.
@@ -45,6 +45,12 @@ No active key older than 90 days was seen.
 ## Reachable from the internet
 
 No public load balancer or public IP was seen in the regions that could be read.
+
+## Seen in CloudTrail
+
+Role use by service accounts and image pulls by servers, last 7 days, at most 500 events of each kind per region. Not seeing something does not mean it is unused.
+
+Nothing was seen in the searches that ran.
 
 ## Servers and pods
 

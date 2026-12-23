@@ -1,7 +1,7 @@
 {
   "account": "111122223333",
   "identity": "arn:aws:sts::111122223333:assumed-role/security-audit/priya",
-  "time": "2026-12-23 08:47 UTC",
+  "time": "2026-12-23 08:50 UTC",
   "regions": [
     "eu-west-1",
     "us-east-1"
@@ -53,12 +53,19 @@
     "No EKS clusters were found in the regions checked."
   ],
   "public_services": [],
+  "seen": {
+    "days": 7,
+    "images": {},
+    "service_accounts": []
+  },
   "workloads": [
     {
       "app": "orders-api",
       "type": "EC2 servers",
       "role": "orders-api",
-      "exposed": "No public IP or public load balancer seen"
+      "exposed": "No public IP or public load balancer seen",
+      "seen": "",
+      "images": []
     }
   ],
   "admin_users": [],

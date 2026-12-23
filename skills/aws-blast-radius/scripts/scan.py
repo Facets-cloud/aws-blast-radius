@@ -57,6 +57,7 @@ GUIDE = "https://facets.cloud/blog/reduce-aws-blast-radius"
 ASSESSMENT = "https://facets.cloud/assessment/cloud-security-blueprint"
 OLD_KEY_DAYS = 90
 LOOKBACK_DAYS = 90
+SEEN_DAYS = 7  # role use and image pulls are very frequent, so only the last week is read
 EVENT_PAGE = 50    # CloudTrail returns at most 50 events a page
 EVENT_CAP = 500    # per event name and region, and per flagged identity
 IAM_PAGE = 100
@@ -929,12 +930,60 @@ def assess_roles(iam, account, instances, pod_roles):
     return found
 
 
+# ---------------------------------------------------------------- seen in CloudTrail
+
+def cloudtrail_records(aws, region, name, start):
+    """The records of one event name that succeeded."""
+    found = lookup(aws, region, name, start_time=start,
+                   lookup_attributes=f"AttributeKey=EventName,AttributeValue={name}")
+    records = [json.loads(e.get("CloudTrailEvent") or "{}") for e in found]
+    return [r for r in records if not r.get("errorCode")]
+
+
+def note_role_use(found, record, account):
+    """Which Kubernetes service account took which role of this account, and when last."""
+    who = (record.get("userIdentity") or {}).get("userName", "")
+    role = (record.get("requestParameters") or {}).get("roleArn", "")
+    if who.startswith("system:serviceaccount:") and f":{account}:role/" in role:
+        key = (clean(who.removeprefix("system:serviceaccount:").replace(":", "/")), clean(role_name(role)))
+        found[key] = max(found.get(key, ""), clean(record.get("eventTime", "")))
+
+
+def note_image_pull(found, record, instance_ids):
+    """Which images a server pulled. A server's own session is named after its instance ID."""
+    session = role_name((record.get("userIdentity") or {}).get("arn", ""))
+    params = record.get("requestParameters") or {}
+    if session not in instance_ids or not params.get("repositoryName"):
+        return
+    for image in params.get("imageIds") or [{}]:
+        tag = image.get("imageTag")
+        label = f"{params['repositoryName']}:{tag}" if tag else params["repositoryName"]
+        if clean(label) not in found.setdefault(session, []):
+            found[session].append(clean(label))
+
+
+def read_seen(aws, regions, account, instances, now):
+    start = (now - datetime.timedelta(days=SEEN_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    used, images = {}, {}
+    ids = {i["id"] for i in instances}
+    for region in sorted(set(regions) | {"us-east-1"}):
+        progress(f"Searching CloudTrail for role use and image pulls: {region}")
+        for record in cloudtrail_records(aws, region, "AssumeRoleWithWebIdentity", start):
+            note_role_use(used, record, account)
+        for record in cloudtrail_records(aws, region, "BatchGetImage", start) if ids else []:
+            note_image_pull(images, record, ids)
+    return {"days": SEEN_DAYS, "images": images,
+            "service_accounts": [{"app": app, "role": role, "last": last}
+                                 for (app, role), last in sorted(used.items())]}
+
+
 # ---------------------------------------------------------------- workloads
 
-def workloads(iam, instances, pod_roles, entries):
+def workloads(iam, instances, pod_roles, entries, seen):
     """Every app seen, its role, and whether it can be reached. Pods behind a service are not known."""
     def row(app, kind, role, exposed):
-        return {"app": clean(app), "type": kind, "role": clean(role) if role else "", "exposed": exposed}
+        return {"app": clean(app), "type": kind, "role": clean(role) if role else "", "exposed": exposed,
+                "seen": "", "images": []}
 
     roles = (iam or {}).get("roles", {})
     by_profile = {p: name for name, r in roles.items() for p in r["instance_profiles"]}
@@ -947,10 +996,23 @@ def workloads(iam, instances, pod_roles, entries):
         app = i["cluster"] or i["group"]
         groups.setdefault((app, "EKS nodes" if i["cluster"] else "EC2 servers",
                            by_profile.get(i["profile"], i["profile"])), []).append(i)
-    rows += [row(app, kind, role, exposure(servers)) for (app, kind, role), servers in sorted(groups.items())]
-    seen = {role for _, _, role in groups}
+    for (app, kind, role), servers in sorted(groups.items()):
+        made = row(app, kind, role, exposure(servers))
+        made["images"] = sorted({image for i in servers for image in seen["images"].get(i["id"], [])})
+        if made["images"]:
+            more = f" and {len(made['images']) - 3} more" if len(made["images"]) > 3 else ""
+            made["seen"] = f"Pulled {', '.join(made['images'][:3])}{more}"
+        rows.append(made)
+    with_servers = {role for _, _, role in groups}
     rows += [row(p["app"], "EKS nodes", p["role"], "No running server seen")
-             for p in pod_roles if p["how"] == "EKS node role" and p["role"] not in seen]
+             for p in pod_roles if p["how"] == "EKS node role" and p["role"] not in with_servers]
+    accounts = {(r["app"], r["role"]): r for r in rows if r["type"] == "Service account (IRSA)"}
+    for use in seen["service_accounts"]:
+        found = accounts.get((use["app"], use["role"]))
+        if not found:
+            found = row(use["app"], "Service account (seen in CloudTrail)", use["role"], "Not known")
+            rows.append(found)
+        found["seen"] = f"Took this role, last on {use['last'][:10]}"
     for e in entries:
         ports = ", ".join(map(str, e["ports"])) or "not read"
         rows.append(row(e["service"] or e["name"], e["kind"] or "Public load balancer", "",
@@ -1442,6 +1504,17 @@ def render(data):
         lines += ["", "The pods behind a service are not known without Kubernetes access. "
                   "Firewall rules were not checked."]
 
+    seen = data["seen"]
+    lines += ["", "## Seen in CloudTrail", "",
+              f"Role use by service accounts and image pulls by servers, last {seen['days']} days, at most "
+              f"{EVENT_CAP} events of each kind per region. Not seeing something does not mean it is unused.", ""]
+    lines += [f"- {code(u['app'])} took the role {code(u['role'])}, last on {u['last'][:10]}"
+              for u in seen["service_accounts"][:40]]
+    lines += [f"- server {code(instance)} pulled {names(images_, 5)}"
+              for instance, images_ in list(seen["images"].items())[:40]]
+    if not seen["service_accounts"] and not seen["images"]:
+        lines.append("Nothing was seen in the searches that ran.")
+
     lines += ["", "## Servers and pods", "", "### EC2 and EKS metadata settings", ""]
     if not data["instances"]:
         lines.append("No running EC2 servers were seen in the regions that could be read.")
@@ -1526,7 +1599,8 @@ def scan(aws, who, regions, iam, bucket):
     data["scope"] = [f"Only account {who['Account']} was checked.", sentence,
                      *compute_found(aws, instances, clusters)]
     data["public_services"] = entries
-    data["workloads"] = workloads(iam, instances, pod_roles, entries)
+    data["seen"] = read_seen(aws, regions, who["Account"], instances, now)
+    data["workloads"] = workloads(iam, instances, pod_roles, entries, data["seen"])
     data["admin_users"], data["limited_admin_users"] = admin_people(iam)
     data["state_bucket"] = read_state_bucket(aws, bucket, iam, data["roles"] or [])
     data["signs"] = break_in_signs(data)

@@ -14,7 +14,7 @@ People and roles that can take full control of the account come first. That mean
 
 1. Signs that someone is already in: new users and keys, role changes, turned-off logging, Bedrock (AWS AI model) use, and GuardDuty (the AWS threat detection service) in each region.
 2. IAM users who can take full control, directly or through a group, and roles with too much access.
-3. What can be reached from the internet: public load balancers (classic, application and network), named after the Kubernetes service or ingress where AWS tags show it, and servers with a public IP. A Workloads tab lists each app, its role and whether it is exposed. The pods behind a service are not known without Kubernetes access.
+3. What can be reached from the internet: public load balancers (classic, application and network), named after the Kubernetes service or ingress where AWS tags show it, and servers with a public IP. A Workloads tab lists each app, its role and whether it is exposed. The pods behind a service are not known without Kubernetes access. From CloudTrail, for the last 7 days only, it also shows which service account took which role and which images each running server pulled.
    Also EC2 and EKS metadata service settings, and pod roles where AWS shows them.
 4. Which roles can read your Terraform state bucket, if you name it.
 5. Up to five things to fix first, with the guide step for each.

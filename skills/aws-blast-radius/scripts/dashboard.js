@@ -224,9 +224,12 @@ function workloadsPanel() {
   return el("div", null,
     soft("Apps, their roles and whether they can be reached. The pods behind a service are not known without "
       + "Kubernetes access. Lambda and ECS were not read."),
+    D.seen_days ? soft("The \"Seen\" column comes from CloudTrail for the last " + D.seen_days + " days only: "
+      + "service accounts taking a role, and images that running servers pulled. Empty does not mean unused. "
+      + "See Not checked for any search that was cut short.") : null,
     table({
       rows: () => D.workloads,
-      search: w => [w.app, w.type, w.role, w.exposed, canDo(w)].join(" "),
+      search: w => [w.app, w.type, w.role, w.exposed, canDo(w), w.seen, ...(w.images || [])].join(" "),
       empty: "No app was seen: no EC2 server, service account role or public load balancer.",
       rowClass: () => "workload-row",
       columns: [
@@ -235,13 +238,15 @@ function workloadsPanel() {
         column("Role", w => w.role || "Not known"),
         column("What it can do", canDo),
         column("Exposed", w => w.exposed),
+        column("Seen", w => w.seen || ""),
       ],
       detail: w => {
         const role = roleOf(w);
-        if (role) return roleDetail(role);
-        return soft(w.role
-          ? "No risk pattern was flagged for the role " + w.role + ". This does not mean it is safe."
-          : "Which role serves this is not known without Kubernetes access.");
+        return el("div", null,
+          w.images?.length ? [el("h3", null, "Images pulled"), list(w.images)] : null,
+          role ? roleDetail(role) : soft(w.role
+            ? "No risk pattern was flagged for the role " + w.role + ". This does not mean it is safe."
+            : "Which role serves this is not known without Kubernetes access."));
       },
     }));
 }

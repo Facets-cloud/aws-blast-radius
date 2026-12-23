@@ -1,4 +1,6 @@
 """Exposure is stated by service, and every app is listed with its role."""
+import json
+
 from test_dashboard import browser, dom
 from test_scan import made_up_role, run, section, variant
 
@@ -69,3 +71,44 @@ def test_workloads_tab_lists_apps_and_their_roles(tmp_path):
     assert 'data-tab="workloads"' in shown
     assert shown.count('class="workload-row"') == 4
     assert "pay/worker" in shown and "pay-worker" in shown
+
+
+def trail(name, when, identity, params, error=None):
+    record = {"eventName": name, "eventTime": when, "userIdentity": identity, "requestParameters": params}
+    if error:
+        record["errorCode"] = error
+    return {"EventName": name, "CloudTrailEvent": json.dumps(record)}
+
+
+def test_cloudtrail_shows_which_service_account_took_which_role_and_what_a_server_pulled(tmp_path):
+    role_arn = f"arn:aws:iam::{ACCOUNT}:role/pay-worker"
+
+    def took(who, when, error=None):
+        return trail("AssumeRoleWithWebIdentity", when, {"type": "WebIdentityUser", "userName": who},
+                     {"roleArn": role_arn}, error)
+
+    def pulled(session, repo):
+        return trail("BatchGetImage", "2026-12-20T00:00:00Z",
+                     {"arn": f"arn:aws:sts::{ACCOUNT}:assumed-role/legacy-web/{session}"},
+                     {"repositoryName": repo, "imageIds": [{"imageTag": "v7"}]})
+
+    data = json.loads(account(tmp_path).read_text())
+    data["cloudtrail lookup-events us-east-1 AssumeRoleWithWebIdentity"] = {"Events": [
+        took("system:serviceaccount:pay:worker", "2026-12-20T09:00:00Z"),
+        took("system:serviceaccount:pay:worker", "2026-12-18T09:00:00Z"),
+        took("system:serviceaccount:pay:batch", "2026-12-19T09:00:00Z"),
+        took("system:serviceaccount:pay:refused", "2026-12-19T09:00:00Z", "AccessDenied"),
+        took("repo:acme/site", "2026-12-19T09:00:00Z")]}
+    data["cloudtrail lookup-events us-east-1 BatchGetImage"] = {"Events": [
+        pulled("i-0aaa", "shop/web"), pulled("a-person", "other/thing")]}
+    path = tmp_path / "seen.json"
+    path.write_text(json.dumps(data))
+    r = run(tmp_path, path)
+    assert r.returncode == 0, r.stderr
+    workloads = {w["app"]: w for w in r.json["workloads"]}
+    assert workloads["pay/worker"]["seen"] == "Took this role, last on 2026-12-20"
+    assert workloads["pay/batch"]["role"] == "pay-worker"
+    assert "pay/refused" not in workloads
+    assert workloads["legacy-web"]["images"] == ["shop/web:v7"]
+    said = section(r.md, "Seen in CloudTrail")
+    assert "last 7 days" in said and "pay/batch" in said and "shop/web:v7" in said and "other/thing" not in said
