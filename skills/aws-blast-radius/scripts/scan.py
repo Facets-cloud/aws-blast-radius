@@ -6,7 +6,6 @@ which refuses anything that is not listed in ALLOWED.
 """
 import argparse
 import datetime
-import fnmatch
 import json
 import os
 import re
@@ -14,6 +13,11 @@ import subprocess
 import sys
 import time
 import urllib.parse
+
+sys.dont_write_bytecode = True  # keep the installed skill folder clean
+import dashboard  # noqa: E402
+from rights import (as_list, best_right, bucket_read, full_control, limited_text,  # noqa: E402
+                    matches, names_action, right)
 
 # (AWS CLI service, operation) -> IAM action it needs. All of these only read
 # settings and logs. None returns a secret value or a file's contents.
@@ -173,10 +177,6 @@ def code(value):
     return f"`{clean(value) or '-'}`"
 
 
-def as_list(value):
-    return value if isinstance(value, list) else [] if value is None else [value]
-
-
 def document(value):
     if isinstance(value, str):
         value = json.loads(urllib.parse.unquote(value))
@@ -191,22 +191,22 @@ def role_name(arn):
     return arn.rsplit("/", 1)[-1] if arn else ""
 
 
-def matches(pattern, action):
-    return fnmatch.fnmatchcase(action.lower(), pattern.lower())
-
-
 # ---------------------------------------------------------------- identity
 
 def identity_statements(entry, policies, inline_key, groups=None):
-    """All identity-policy statements of a role or user from the authorization details."""
-    docs = [p["PolicyDocument"] for p in entry.get(inline_key, [])]
-    attached = list(entry.get("AttachedManagedPolicies", []))
+    """All identity-policy statements of a role or user from the authorization details.
+
+    Each one remembers its policy name (_policy) and, if it came that way, its group (_group).
+    """
+    docs = [(p.get("PolicyName", ""), "", p["PolicyDocument"]) for p in entry.get(inline_key, [])]
+    attached = [("", a) for a in entry.get("AttachedManagedPolicies", [])]
     for name in entry.get("GroupList", []):
         group = (groups or {}).get(name, {})
-        docs += [p["PolicyDocument"] for p in group.get("GroupPolicyList", [])]
-        attached += group.get("AttachedManagedPolicies", [])
-    docs += [policies[a["PolicyArn"]] for a in attached if a["PolicyArn"] in policies]
-    return [s for d in docs for s in statements(d)]
+        docs += [(p.get("PolicyName", ""), name, p["PolicyDocument"]) for p in group.get("GroupPolicyList", [])]
+        attached += [(name, a) for a in group.get("AttachedManagedPolicies", [])]
+    docs += [(role_name(a["PolicyArn"]), group, policies[a["PolicyArn"]])
+             for group, a in attached if a["PolicyArn"] in policies]
+    return [dict(s, _policy=policy, _group=group) for policy, group, d in docs for s in statements(d)]
 
 
 def progress(message):
@@ -298,6 +298,7 @@ def read_iam(aws):
         users[u["UserName"]] = {
             "arn": u["Arn"], "created": u.get("CreateDate", ""),
             "statements": identity_statements(u, policies, "UserPolicyList", groups),
+            "boundary": bool(u.get("PermissionsBoundary")),
             "unread": [a["PolicyName"] for a in u.get("AttachedManagedPolicies", []) if a["PolicyArn"] in missing],
         }
     return {"roles": roles, "users": users,
@@ -367,14 +368,20 @@ def preflight(aws, wanted):
         raise SystemExit("Could not list regions. Give them with --regions us-east-1,eu-west-1")
     for r in disabled:
         aws.miss("whole region", r, "region is not enabled for this account")
-    iam = read_iam(aws)
-    return who, regions, iam, write_ability(who["Arn"], iam)
+    return who, regions
 
 
-def show_preflight(who, regions, writes):
+def show_preflight(who, regions):
     print(f"Account:  {clean(who['Account'])}")
     print(f"Identity: {clean(who['Arn'], 300)}")
     print(f"Regions:  {', '.join(map(clean, regions))}")
+    if who["Arn"].endswith(":root"):
+        print("Warning:  this is the root user, which can change anything. A read-only role with the\n"
+              "          policy in references/iam-policy.json is much safer.")
+
+
+def show_write_ability(writes):
+    """Printed after the account is confirmed, because it needs all of IAM to be read."""
     if writes:
         more = f" and {len(writes) - 3} more" if len(writes) > 3 else ""
         print(f"Warning:  this identity may be able to change things. It allows {', '.join(writes[:3])}{more}.\n"
@@ -602,64 +609,143 @@ RISKS = [
       "ec2:ModifySnapshotAttribute", "ec2:CreateSnapshot", "backup:StartRestoreJob"]),
     ("files", "can read files in any S3 bucket", ["s3:GetObject"]),
 ]
+ADMIN = "can give itself full control of the account"
+READ_ONLY_VERBS = ("get", "list", "describe")
 
 
-def role_risks(role, account):
-    risks, notes = {}, set()
-    for s in role["statements"]:
-        if s.get("Effect") != "Allow":
-            notes.add("has Deny rules that were not applied")
-            continue
-        if "Condition" in s:
-            notes.add("some rules have conditions that were not evaluated")
-        resources = as_list(s.get("Resource"))
-        anything = "*" in resources
-        if "NotAction" in s or "NotResource" in s:
-            risks["except"] = "allows everything except a list (`NotAction` or `NotResource`), not evaluated further"
+def on_any_bucket(statement):
+    return "NotResource" in statement or bool(
+        {"*", "arn:aws:s3:::*", "arn:aws:s3:::*/*"} & set(as_list(statement.get("Resource"))))
+
+
+def grant_rows(right_key, actions, granting):
+    """The policy lines behind one right, for the drill down."""
+    rows = []
+    for s in granting[:8]:
+        resources = as_list(s.get("NotResource" if "NotResource" in s else "Resource"))
+        rows.append({"right": right_key, "policy": clean(s.get("_policy", "")),
+                     "actions": [clean(a) for a in actions[:8]],
+                     "resources": [clean(r, 200) for r in resources[:5]],
+                     "more_resources": max(0, len(resources) - 5),
+                     "except_listed": "NotResource" in s, "conditional": "Condition" in s})
+    return rows
+
+
+def service_order(action):
+    name = action.split(":")[0].lower()
+    return (RISKY_SERVICES.index(name) if name in RISKY_SERVICES else len(RISKY_SERVICES)), action
+
+
+def policy_risks(role):
+    """What the role's own policies allow: (confirmed, limited, policy lines)."""
+    statements_, boundary = role["statements"], role.get("boundary", False)
+    risks, limited, grants = {}, {}, []
+
+    def add(key, meaning, actions, reasons, granting):
+        if reasons:
+            limited[key] = limited_text(meaning, reasons)
+        else:
+            risks[key] = meaning
+        grants.extend(grant_rows(key, actions, granting))
+
+    admin = full_control(statements_, boundary)
+    if admin:
+        how, reasons, granting = admin
+        add("admin", f"{ADMIN} ({', '.join(map(code, how))} on every resource)", how, reasons, granting)
+
+    allows = [s for s in statements_ if s.get("Effect") == "Allow"]
+    written = {a for s in allows for a in as_list(s.get("Action"))}
+    wide = sorted((a for a in written if a.endswith(":*") or (a == "*" and not admin)), key=service_order)
+    for sure in (True, False):
+        found = [(a, right(statements_, a, boundary=boundary)) for a in wide]
+        found = [(a, r) for a, r in found if r and (not r[0]) == sure]
+        if found:
+            add("wildcard", "has whole-service permissions: " + ", ".join(code(a) for a, _ in found[:6]),
+                [a for a, _ in found], set().union(*(r[0] for _, r in found)),
+                [s for s in allows if set(as_list(s.get("Action"))) & {a for a, _ in found}])
+            break
+
+    for key, meaning, wanted in RISKS:
+        found = best_right(statements_, wanted, on_any_bucket if key == "files" else None, boundary)
+        if found:
+            add(key, meaning, *found)
+
+    # Actions that change something on every resource, in statements with no whole-service permission.
+    other = []
+    for s in allows:
         actions = as_list(s.get("Action"))
-        control = [a for a in actions if a == "*" or a.lower() == "iam:*"]
-        if control and anything:
-            how = "`*`" if "*" in control else "`iam:*`"
-            risks["admin"] = f"can give itself full control of the account ({how} on every resource)"
-            if "*" in control:
-                continue
-        wide = sorted({a for a in actions if a == "*" or a.endswith(":*")})
-        if wide:
-            risks.setdefault("wildcard", set()).update(clean(a) for a in wide)
-        for key, meaning, wanted in RISKS:
-            if key == "files" and not (anything or "arn:aws:s3:::*" in resources
-                                       or "arn:aws:s3:::*/*" in resources):
-                continue
-            if any(matches(pattern, action) for pattern in actions for action in wanted):
-                risks[key] = meaning
-        if anything and not wide and any(
-                not a.split(":")[-1].lower().startswith(("get", "list", "describe")) for a in actions):
-            risks["any_resource"] = "can change or use any resource of some kinds (`*` as the resource)"
-    if "admin" in risks:
-        # Say it first. Everything else follows from it.
-        risks = {"admin": risks.pop("admin"), **({"wildcard": risks["wildcard"]} if "wildcard" in risks else {})}
-    if "wildcard" in risks:
-        risks["wildcard"] = "has whole-service permissions: " + ", ".join(
-            map(code, sorted(risks["wildcard"], key=lambda a: (
-                RISKY_SERVICES.index(a.split(":")[0].lower()) if a.split(":")[0].lower() in RISKY_SERVICES
-                else len(RISKY_SERVICES), a))[:6]))
+        if "*" not in as_list(s.get("Resource")) or any(a == "*" or a.endswith(":*") for a in actions):
+            continue
+        other += [a for a in actions if not a.split(":")[-1].lower().startswith(READ_ONLY_VERBS)]
+    # A few are enough to show the right; AWS policies can list thousands.
+    other = list(dict.fromkeys(other))[:50]
+    found = best_right(statements_, other, lambda s: "*" in as_list(s.get("Resource")), boundary)
+    if found:
+        add("any_resource", "can change or use any resource of some kinds (`*` as the resource)", *found)
 
-    outside = set()
+    if any(("NotAction" in s or "NotResource" in s) for s in allows) and not all(
+            right(statements_, a, boundary=boundary) is None for a in ("*", "iam:*", "s3:GetObject", "ec2:*")):
+        risks["except"] = "allows everything except a list (`NotAction` or `NotResource`)"
+
+    # Full control says it all: show only it and the whole-service list with the same certainty.
+    for found in (risks, limited):
+        if "admin" in found:
+            for key in set(found) - {"admin", "wildcard"}:
+                del found[key]
+    return risks, limited, [g for g in grants if g["right"] in risks or g["right"] in limited]
+
+
+def trust_risks(role, account):
+    """Who outside can use the role: (confirmed, limited, notes)."""
+    risks, limited, notes = {}, {}, set()
+    outside, anyone, web = set(), False, set()
     for s in role["trust"]:
         if s.get("Effect") != "Allow":
             continue
         principal = s.get("Principal", {})
         for p in ["*"] if principal == "*" else as_list(principal.get("AWS")):
             found = re.match(r"(?:arn:aws:iam::)?(\d{12})", p)
-            if p == "*":
+            if p == "*" and "Condition" in s:
+                anyone = True
+            elif p == "*":
                 outside.add("any AWS account")
             elif found and found.group(1) != account:
                 outside.add(f"account {found.group(1)}")
         if "Condition" in s:
             notes.add("its trust rules have conditions that were not evaluated")
+        elif principal != "*" and names_action(s, "sts:AssumeRoleWithWebIdentity"):
+            web.update(clean(p.split("oidc-provider/")[-1]) for p in as_list(principal.get("Federated")))
     if outside:
         risks["outside"] = "can be used by " + ", ".join(sorted(outside))
-    return risks, sorted(notes)
+    elif anyone:
+        limited["outside"] = "can be used by any AWS account: its trust rules allow this, but a condition " \
+                             "may limit it"
+    if web:
+        risks["web"] = f"can be used with any token from {', '.join(sorted(web))} (no condition)"
+    return risks, limited, notes
+
+
+def role_risks(role, account):
+    """(confirmed risks, limited risks, notes, policy lines) for one role."""
+    risks, limited, grants = policy_risks(role)
+    outside, outside_limited, notes = trust_risks(role, account)
+    if any(s.get("Effect") != "Allow" for s in role["statements"]):
+        notes.add("has Deny rules; only those with no condition on every resource remove a right")
+    if any("Condition" in s for s in role["statements"]):
+        notes.add("some rules have conditions that were not evaluated")
+    return {**risks, **outside}, {**limited, **outside_limited}, sorted(notes), grants
+
+
+def trusted_by(role):
+    """Who the trust rules name, as written."""
+    names_ = []
+    for s in role["trust"]:
+        if s.get("Effect") != "Allow":
+            continue
+        principal = s.get("Principal", {})
+        values = ["anyone"] if principal == "*" else [v for group in principal.values() for v in as_list(group)]
+        names_ += [clean(v, 200) for v in values]
+    return list(dict.fromkeys(names_))[:10]
 
 
 def irsa_apps(role):
@@ -688,86 +774,120 @@ def assess_roles(iam, account, instances, pod_roles):
         apps = sorted({i["group"] for i in used_by if not i["cluster"]}
                       | {p["app"] for p in pod_roles if p["role"] == name and p["how"] != "EKS node role"}
                       | set(irsa_apps(role)))
-        risks, notes = role_risks(role, account)
+        risks, limited, notes, grants = role_risks(role, account)
         if len(apps) > 1:
             risks["shared"] = f"is shared by {len(apps)} apps"
         if role.get("unread"):
             notes.append("these attached policies could not be read: "
                          + names(role["unread"]))
-        if not risks:
+        if not risks and not limited:
             continue
         public = [i for i in used_by if i["public"]]
         found.append({
-            "role": clean(name), "risks": risks, "notes": notes, "apps": apps,
+            "role": clean(name), "risks": risks, "limited": limited, "notes": notes, "apps": apps,
+            "grants": grants, "trusted_by": trusted_by(role), "boundary": role.get("boundary", False),
             "internet_facing": bool(public),
             "public_instances": [i["name"] or i["id"] for i in public],
             "node_role": any(i["cluster"] for i in used_by)
             or any(p["role"] == name and p["how"] == "EKS node role" for p in pod_roles),
             "used_by_app": bool(apps or used_by or any(p["role"] == name for p in pod_roles)),
         })
-    weight = {"admin": 100, "passrole": 40, "files": 30, "secrets": 25, "backups": 20,
+    weight = {"admin": 100, "web": 30, "passrole": 40, "files": 30, "secrets": 25, "backups": 20,
               "outside": 20, "except": 20, "wildcard": 15, "shared": 10, "any_resource": 5}
     minor = {"backups", "any_resource", "shared"}
-    found.sort(key=lambda r: ("admin" not in r["risks"], not r["internet_facing"], not set(r["risks"]) - minor, not r["used_by_app"],
+    found.sort(key=lambda r: ("admin" not in r["risks"], not r["risks"], not r["internet_facing"],
+                              not set(r["risks"]) - minor, not r["used_by_app"],
                               -sum(weight[k] for k in r["risks"]), r["role"]))
     return found
 
 
+# ---------------------------------------------------------------- people
+
+def admin_people(iam):
+    """Users who can take full control, directly or through a group: (confirmed, limited)."""
+    sure, limited = [], []
+    for name, user in sorted((iam or {}).get("users", {}).items()):
+        found = full_control(user["statements"], user.get("boundary", False))
+        if not found:
+            continue
+        how, reasons, granting = found
+        entry = {"user": clean(name), "how": [clean(a) for a in how],
+                 "groups": sorted({clean(s["_group"]) for s in granting if s.get("_group")}),
+                 "own_policy": any(not s.get("_group") for s in granting),
+                 "policies": sorted({clean(s.get("_policy", "")) for s in granting}),
+                 "limited": limited_text(ADMIN, reasons) if reasons else "", "reasons": sorted(reasons)}
+        (limited if reasons else sure).append(entry)
+    return sure, limited
+
+
+def through(person):
+    ways = [f"group {code(g)}" for g in person["groups"]]
+    return " and ".join((["its own policies"] if person["own_policy"] else []) + ways)
+
+
 # ---------------------------------------------------------------- state bucket
 
-def grants_read(statement, bucket):
-    if statement.get("Effect") != "Allow":
-        return False
-    if not any(matches(p, "s3:GetObject") for p in as_list(statement.get("Action"))):
-        # NotAction allows everything that is not listed.
-        excluded = as_list(statement.get("NotAction"))
-        if not excluded or any(matches(p, "s3:GetObject") for p in excluded):
-            return False
-    if "NotResource" in statement:
-        return True
-    for resource in as_list(statement.get("Resource")):
-        if resource == "*":
-            return True
-        if not resource.startswith("arn:aws:s3:::"):
-            continue
-        name, slash, _ = resource[len("arn:aws:s3:::"):].partition("/")
-        if (slash or name.endswith("*")) and fnmatch.fnmatchcase(bucket, name):
+def bucket_policy_blocks(policy, arn, bucket):
+    """True if the bucket policy has a plain Deny on reading every file for this caller."""
+    for s in policy:
+        principal = s.get("Principal", {})
+        values = ["*"] if principal == "*" else [v for group in principal.values() for v in as_list(group)]
+        if s.get("Effect") == "Deny" and "Condition" not in s and ("*" in values or arn in values) \
+                and bucket_read([dict(s, Effect="Allow"), s], bucket) is None:
             return True
     return False
+
+
+def read_bucket_policy(aws, bucket):
+    """The bucket policy statements; [] if there is none; None if it could not be read."""
+    answer = aws.call("s3api", "get-bucket-policy", "us-east-1",
+                      quiet=("NoSuchBucketPolicy",), bucket=bucket)
+    if answer is None:
+        return None
+    return statements(json.loads(answer["Policy"])) if answer.get("Policy") else []
+
+
+def state_readers(iam, bucket, policy, app_roles):
+    """Roles and users whose own policies allow reading the bucket."""
+    roles, users, limited_users = [], [], []
+    for name, role in sorted(iam["roles"].items()):
+        if role["service_linked"] or bucket_policy_blocks(policy, role["arn"], bucket):
+            continue
+        reasons = bucket_read(role["statements"], bucket, role.get("boundary", False))
+        if reasons is not None:
+            roles.append({"role": clean(name), "app": clean(name) in app_roles,
+                          "conditional": bool(reasons), "limited": sorted(reasons)})
+    for name, user in sorted(iam["users"].items()):
+        if bucket_policy_blocks(policy, user["arn"], bucket):
+            continue
+        reasons = bucket_read(user["statements"], bucket, user.get("boundary", False))
+        if reasons is not None:
+            (limited_users if reasons else users).append(clean(name))
+    return {"roles": roles, "users": users, "limited_users": limited_users}
 
 
 def read_state_bucket(aws, bucket, iam, roles_found):
     if not bucket:
         return {"status": "not checked", "why": "no bucket was named"}
-    result = {"status": "checked", "bucket": clean(bucket), "roles": [], "users": [], "bucket_policy": []}
+    result = {"status": "checked", "bucket": clean(bucket), "roles": [], "users": [], "limited_users": [],
+              "bucket_policy": []}
+    policy = read_bucket_policy(aws, bucket)
     if iam is None:
         result["status"] = "not checked"
         result["why"] = "IAM roles could not be read"
     else:
         app_roles = {r["role"] for r in roles_found if r["used_by_app"]}
-        for name, role in sorted(iam["roles"].items()):
-            if role["service_linked"]:
-                continue
-            hits = [s for s in role["statements"] if grants_read(s, bucket)]
-            if hits:
-                result["roles"].append({"role": clean(name), "app": clean(name) in app_roles,
-                                        "conditional": all("Condition" in s for s in hits)})
-        result["users"] = [clean(n) for n, u in sorted(iam["users"].items())
-                           if any(grants_read(s, bucket) for s in u["statements"])]
-    answer = aws.call("s3api", "get-bucket-policy", "us-east-1",
-                      quiet=("NoSuchBucketPolicy",), bucket=bucket)
-    if answer is None:
+        result.update(state_readers(iam, bucket, policy or [], app_roles))
+    if policy is None:
         result["bucket_policy"] = None
-    elif answer.get("Policy"):
-        for s in statements(json.loads(answer["Policy"])):
-            if s.get("Effect") != "Allow" or not any(
-                    matches(p, "s3:GetObject") for p in as_list(s.get("Action"))):
-                continue
-            principal = s.get("Principal", {})
-            values = ["*"] if principal == "*" else [
-                v for group in principal.values() for v in as_list(group)]
-            result["bucket_policy"] += [{"principal": clean(v, 200), "conditional": "Condition" in s}
-                                        for v in values]
+        return result
+    for s in policy:
+        if s.get("Effect") != "Allow" or not any(matches(p, "s3:GetObject") for p in as_list(s.get("Action"))):
+            continue
+        principal = s.get("Principal", {})
+        values = ["*"] if principal == "*" else [v for group in principal.values() for v in as_list(group)]
+        result["bucket_policy"] += [{"principal": clean(v, 200), "conditional": "Condition" in s}
+                                    for v in values]
     return result
 
 
@@ -868,7 +988,7 @@ def names(items, limit=6):
 
 
 def top_five(data):
-    """One entry per kind of problem, most urgent first: (rank, title, why, step)."""
+    """One entry per kind of problem, most urgent first: (rank, title, why, step, count, tab, filter)."""
     out = []
     roles = data["roles"] or []
     theft = [s for s in data["signs"] if s["kind"] < 2]
@@ -880,68 +1000,86 @@ def top_five(data):
         if active:
             why += f". Still active: key ending {', '.join(active)}. Deactivate if you cannot explain this"
         out.append((0, "Check for a stolen credential or break-in: "
-                    + names(list(dict.fromkeys(s["label"] for s in theft))), why, "If you find something"))
+                    + names(list(dict.fromkeys(s["label"] for s in theft))), why, "If you find something",
+                    len(theft), "signs", ""))
     silenced = [s for s in data["signs"] if s["kind"] == 2]
     if silenced:
         out.append((0.5, "Confirm who turned off logging or GuardDuty: "
                     + names(list(dict.fromkeys(s["label"] for s in silenced))),
                     f"an attacker may do this to hide, and so may your own team. Last on {max(s['last'] for s in silenced)[:10]}",
-                    "If you find something"))
+                    "If you find something", len(silenced), "signs", ""))
     exposed = [r for r in roles if r["internet_facing"] and set(r["risks"]) - {"shared", "any_resource"}]
     if exposed:
         out.append((1, f"Cut the access of internet-facing roles: {names([r['role'] for r in exposed])}",
-                    "an attacker who gets into the app gets all of this access", "Step 2, then Step 4"))
+                    "an attacker who gets into the app gets all of this access", "Step 2, then Step 4",
+                    len(exposed), "roles", "internet"))
     off = [r for r, e in data["guardduty"].items() if e["status"] == "off"]
     if off:
         out.append((2, f"Turn on GuardDuty in {len(off)} region(s): {names(off)}",
-                    "nothing is watching for stolen credentials there", "Step 1"))
+                    "nothing is watching for stolen credentials there", "Step 1", len(off), "guardduty", ""))
     if data["trails"] and any(t["logging"] is False for t in data["trails"]):
         out.append((2, "Turn CloudTrail logging back on for: "
                     + names([t["name"] for t in data["trails"] if t["logging"] is False]),
-                    "the trail is not recording", "Step 1"))
+                    "the trail is not recording", "Step 1",
+                    sum(t["logging"] is False for t in data["trails"]), "guardduty", ""))
     state = data["state_bucket"]
-    readers = [r["role"] for r in state.get("roles", []) if r["app"]]
+    readers = [r["role"] for r in state.get("roles", []) if r["app"] and not r["conditional"]]
     if readers:
         out.append((3, f"Stop app roles reading Terraform state: {names(readers)}",
-                    "state can hold passwords and keys in plain text", "Step 3"))
+                    "state can hold passwords and keys in plain text", "Step 3", len(readers), "state", ""))
     open_nodes = [i for i in data["instances"] if i["metadata_on"] and i["profile"]
                   and (i["tokens"] != "required" or (i["cluster"] and (i["hops"] or 2) > 1))]
     if open_nodes:
         out.append((4, f"Tighten the metadata service on {len(open_nodes)} server(s): "
                     + names([i["name"] or i["id"] for i in open_nodes]),
                     "version 1 or a hop limit above 1 makes the server role easier to steal. "
-                    "Test first, this can break apps", "Step 2 (On EKS, block the node's role)"))
+                    "Test first, this can break apps", "Step 2 (On EKS, block the node's role)",
+                    len(open_nodes), "servers", ""))
     full = [r["role"] for r in roles if "admin" in r["risks"]]
     if full:
         out.append((0.7, f"Take full control away from: {names(full)}",
-                    "these roles can give themselves any permission in the account", "Step 2, then Step 4"))
+                    "these roles can give themselves any permission in the account", "Step 2, then Step 4",
+                    len(full), "roles", "full"))
+    people = [u["user"] for u in data.get("admin_users", [])]
+    if people:
+        out.append((0.65, f"Check who needs full control: {names(people)}",
+                    "a stolen password or key of one of these people is enough to take over the account",
+                    "Step 2", len(people), "people", ""))
+    web = [r["role"] for r in roles if "web" in r["risks"]]
+    if web:
+        out.append((5, f"Add a condition to web sign-in roles: {names(web)}",
+                    "any token from the sign-in provider can use them", "Step 2", len(web), "roles", "web"))
     outside = [r["role"] for r in roles if "outside" in r["risks"]]
     if outside:
         out.append((6, f"Confirm who outside the account can use: {names(outside)}",
-                    "another account can take these roles", "Step 2"))
+                    "another account can take these roles", "Step 2", len(outside), "roles", "outside"))
     if data["old_keys"]:
         out.append((7, f"Replace {len(data['old_keys'])} old access key(s) of: "
                     + names(sorted({k['user'] for k in data['old_keys']})),
-                    "long-lived keys keep working if they leak", "Step 2"))
+                    "long-lived keys keep working if they leak", "Step 2", len(data["old_keys"]), "keys", ""))
     shared = [r["role"] for r in roles if "shared" in r["risks"]]
     if shared:
         out.append((8, f"Give each app its own role instead of: {names(shared)}",
-                    "a shared role has the access of every app that uses it", "Step 5"))
+                    "a shared role has the access of every app that uses it", "Step 5",
+                    len(shared), "roles", "shared"))
     return sorted(out)[:5]
 
 
 FIXED_LIMITS = [
-    "Full effective access. Deny rules, conditions, permissions boundaries, service control policies, "
-    "session policies and most resource policies were not evaluated.",
+    "Full effective access. A Deny with no condition on every resource removes a right. Other Deny rules, "
+    "conditions and permissions boundaries are only marked as a possible limit. Service control policies, "
+    "session policies and most resource policies were not evaluated. AWS's policy simulator was not used.",
+    "Who can read each secret, one by one. Secret policies and encryption keys were not read.",
     "Which services each role has really used. Step 2 of the guide shows how to check.",
     f"Anything older than {LOOKBACK_DAYS} days in CloudTrail Event history. This script also does not know "
     "how old the account is, so a short history may look quiet.",
     "Data events such as S3 file reads, and searches for GetSecretValue, AssumeRole and RunInstances.",
     "GuardDuty findings that were archived or that happened while GuardDuty was off.",
-    "Roles of Lambda functions, ECS tasks and other services were not tied to internet exposure. "
+    "Lambda functions and ECS tasks were not read. Their roles were not tied to internet exposure. "
     "EC2 counts as internet-facing if it has a public IP or sits behind an internet-facing load balancer. "
     "Firewall rules were not checked.",
     "Inside Kubernetes. Pod roles come from EKS Pod Identity and IRSA trust rules only.",
+    "Which users, roles and keys are unused.",
     "EC2 user data, Lambda environment variables, secrets and file contents. These are never read on purpose.",
 ]
 
@@ -1053,6 +1191,18 @@ def render(data):
     else:
         lines.append("- No Bedrock model calls were seen in the searches that ran.")
 
+    lines += ["", "## People who can take full control", ""]
+    if not data["users_read"]:
+        lines.append("Not checked: IAM users could not be read.")
+    else:
+        if not data["admin_users"] and not data["limited_admin_users"]:
+            lines.append("No IAM user was seen that can take full control. People who sign in through "
+                         "another system use roles, listed below.")
+        lines += [f"- {code(u['user'])}, through {through(u)} ({', '.join(map(code, u['how']))})"
+                  for u in data["admin_users"]]
+        lines += [f"- {code(u['user'])}, through {through(u)}: {u['limited']}"
+                  for u in data["limited_admin_users"]]
+
     lines += ["", "## Roles with too much access", ""]
     if data["roles"] is None:
         lines.append("Not checked: IAM roles could not be read.")
@@ -1066,7 +1216,7 @@ def render(data):
             where = (f"internet-facing: {names(r['public_instances'], 3)}" if r["internet_facing"]
                      else "used by a server or pod" if r["used_by_app"] else "no server or pod seen using it")
             lines.append(f"- {code(r['role'])} ({where})")
-            lines += [f"  - {text}" for text in r["risks"].values()]
+            lines += [f"  - {text}" for text in [*r["risks"].values(), *r["limited"].values()]]
             if r["apps"]:
                 lines.append(f"  - apps seen: {names(r['apps'])}")
             lines += [f"  - limit: {note}" for note in r["notes"]]
@@ -1109,10 +1259,13 @@ def render(data):
             lines.append("")
             lines += [f"- role {code(r['role'])}"
                       + (" (used by a server or pod)" if r["app"] else "")
-                      + (" (only under conditions that were not evaluated)" if r["conditional"] else "")
+                      + (f" (its policies allow this, but {' and '.join(r['limited'])} may limit it)"
+                         if r["conditional"] else "")
                       for r in state["roles"]]
             lines += [f"- user {code(u)}" for u in state["users"]]
-            if not state["roles"] and not state["users"]:
+            lines += [f"- user {code(u)} (its policies allow this, but something may limit it)"
+                      for u in state["limited_users"]]
+            if not state["roles"] and not state["users"] and not state["limited_users"]:
                 lines.append("- none seen")
         lines.append("")
         if state["bucket_policy"] is None:
@@ -1155,10 +1308,12 @@ def scan(aws, who, regions, iam, bucket):
     data["roles"] = None if data["roles_read"] == "none" else assess_roles(iam, who["Account"], instances,
                                                                            pod_roles)
     data["instances"], data["pod_roles"] = instances, pod_roles
+    data["admin_users"], data["limited_admin_users"] = admin_people(iam)
     data["state_bucket"] = read_state_bucket(aws, bucket, iam, data["roles"] or [])
     data["signs"] = break_in_signs(data)
     data["activity"] = read_activity(aws, regions, data["signs"])
-    data["top"] = [{"title": t, "why": why, "step": step} for _, t, why, step in top_five(data)]
+    data["top"] = [{"title": t, "why": why, "step": step, "count": n, "tab": tab, "filter": only}
+                   for _, t, why, step, n, tab, only in top_five(data)]
     data["not_checked"] = aws.not_checked + [{"what": "limit", "region": "all", "why": x}
                                              for x in FIXED_LIMITS]
     report = render(dict(data, not_checked=aws.not_checked))
@@ -1176,7 +1331,7 @@ def main(argv=None):
     parser.add_argument("--profile", help="AWS CLI profile to use")
     parser.add_argument("--regions", help="comma-separated regions (default: all enabled)")
     parser.add_argument("--state-bucket", help="name of the S3 bucket that holds Terraform state")
-    parser.add_argument("--out", default="blast-radius-report", help="folder for report.md and report.json")
+    parser.add_argument("--out", default="blast-radius-report", help="folder for report.html, report.md and report.json")
     parser.add_argument("--preflight", action="store_true", help="only show account, identity and regions")
     parser.add_argument("--confirm-account", help="account ID you have checked, to scan without a prompt")
     args = parser.parse_args(argv)
@@ -1188,8 +1343,8 @@ def main(argv=None):
         parser.error("--state-bucket takes a bucket name only, without s3:// or a path")
 
     aws = Aws(args.profile)
-    who, regions, iam, writes = preflight(aws, wanted)
-    show_preflight(who, regions, writes)
+    who, regions = preflight(aws, wanted)
+    show_preflight(who, regions)
     if args.preflight:
         return 0
     confirmed = args.confirm_account
@@ -1200,11 +1355,15 @@ def main(argv=None):
         print("\nAccount ID not confirmed. Nothing was scanned.")
         return 2
 
+    iam = read_iam(aws)
+    show_write_ability(write_ability(who["Arn"], iam))
     data, report = scan(aws, who, regions, iam, args.state_bucket)
     os.makedirs(args.out, exist_ok=True)
     write(os.path.join(args.out, "report.md"), report)
     write(os.path.join(args.out, "report.json"), json.dumps(data, indent=2))
-    print(f"Report written to {os.path.join(args.out, 'report.md')} and report.json")
+    write(os.path.join(args.out, "report.html"), dashboard.build(data, GUIDE))
+    print(f"Report written to {os.path.abspath(os.path.join(args.out, 'report.html'))}, "
+          "with report.md and report.json next to it")
     return 0
 
 

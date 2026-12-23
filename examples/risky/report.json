@@ -1,7 +1,7 @@
 {
   "account": "111122223333",
   "identity": "arn:aws:sts::111122223333:assumed-role/deploy-admin/sam",
-  "time": "2026-12-22 11:44 UTC",
+  "time": "2026-12-23 07:40 UTC",
   "regions": [
     "eu-west-1",
     "us-east-1"
@@ -72,8 +72,28 @@
       "risks": {
         "admin": "can give itself full control of the account (`*` on every resource)"
       },
+      "limited": {},
       "notes": [],
       "apps": [],
+      "grants": [
+        {
+          "right": "admin",
+          "policy": "inline",
+          "actions": [
+            "*"
+          ],
+          "resources": [
+            "*"
+          ],
+          "more_resources": 0,
+          "except_listed": false,
+          "conditional": false
+        }
+      ],
+      "trusted_by": [
+        "codebuild.amazonaws.com"
+      ],
+      "boundary": false,
       "internet_facing": false,
       "public_instances": [],
       "node_role": false,
@@ -83,18 +103,90 @@
       "role": "image-resizer",
       "risks": {
         "wildcard": "has whole-service permissions: `s3:*`",
-        "files": "can read files in any S3 bucket",
         "passrole": "can hand roles to AWS services (`iam:PassRole`)",
         "secrets": "can read secrets",
+        "files": "can read files in any S3 bucket",
         "any_resource": "can change or use any resource of some kinds (`*` as the resource)",
         "shared": "is shared by 3 apps"
       },
+      "limited": {},
       "notes": [],
       "apps": [
         "image-resizer",
         "report-job",
         "shop/shop/cart"
       ],
+      "grants": [
+        {
+          "right": "wildcard",
+          "policy": "inline",
+          "actions": [
+            "s3:*"
+          ],
+          "resources": [
+            "*"
+          ],
+          "more_resources": 0,
+          "except_listed": false,
+          "conditional": false
+        },
+        {
+          "right": "passrole",
+          "policy": "inline",
+          "actions": [
+            "iam:PassRole"
+          ],
+          "resources": [
+            "*"
+          ],
+          "more_resources": 0,
+          "except_listed": false,
+          "conditional": false
+        },
+        {
+          "right": "secrets",
+          "policy": "inline",
+          "actions": [
+            "secretsmanager:GetSecretValue"
+          ],
+          "resources": [
+            "*"
+          ],
+          "more_resources": 0,
+          "except_listed": false,
+          "conditional": false
+        },
+        {
+          "right": "files",
+          "policy": "inline",
+          "actions": [
+            "s3:GetObject"
+          ],
+          "resources": [
+            "*"
+          ],
+          "more_resources": 0,
+          "except_listed": false,
+          "conditional": false
+        },
+        {
+          "right": "any_resource",
+          "policy": "inline",
+          "actions": [
+            "iam:PassRole"
+          ],
+          "resources": [
+            "*"
+          ],
+          "more_resources": 0,
+          "except_listed": false,
+          "conditional": false
+        }
+      ],
+      "trusted_by": [
+        "ec2.amazonaws.com"
+      ],
+      "boundary": false,
       "internet_facing": true,
       "public_instances": [
         "image-resizer"
@@ -107,8 +199,28 @@
       "risks": {
         "secrets": "can read secrets"
       },
+      "limited": {},
       "notes": [],
       "apps": [],
+      "grants": [
+        {
+          "right": "secrets",
+          "policy": "inline",
+          "actions": [
+            "ssm:GetParameter"
+          ],
+          "resources": [
+            "*"
+          ],
+          "more_resources": 0,
+          "except_listed": false,
+          "conditional": false
+        }
+      ],
+      "trusted_by": [
+        "ec2.amazonaws.com"
+      ],
+      "boundary": false,
       "internet_facing": false,
       "public_instances": [],
       "node_role": true,
@@ -119,12 +231,32 @@
       "risks": {
         "wildcard": "has whole-service permissions: `dynamodb:*`"
       },
+      "limited": {},
       "notes": [
         "its trust rules have conditions that were not evaluated"
       ],
       "apps": [
         "billing/worker"
       ],
+      "grants": [
+        {
+          "right": "wildcard",
+          "policy": "inline",
+          "actions": [
+            "dynamodb:*"
+          ],
+          "resources": [
+            "arn:aws:dynamodb:us-east-1:111122223333:table/billing"
+          ],
+          "more_resources": 0,
+          "except_listed": false,
+          "conditional": false
+        }
+      ],
+      "trusted_by": [
+        "arn:aws:iam::111122223333:oidc-provider/oidc.eks.example"
+      ],
+      "boundary": false,
       "internet_facing": false,
       "public_instances": [],
       "node_role": false,
@@ -137,8 +269,43 @@
         "any_resource": "can change or use any resource of some kinds (`*` as the resource)",
         "outside": "can be used by account 999988887777"
       },
+      "limited": {},
       "notes": [],
       "apps": [],
+      "grants": [
+        {
+          "right": "backups",
+          "policy": "inline",
+          "actions": [
+            "rds:CopyDBSnapshot",
+            "rds:ModifyDBSnapshotAttribute"
+          ],
+          "resources": [
+            "*"
+          ],
+          "more_resources": 0,
+          "except_listed": false,
+          "conditional": false
+        },
+        {
+          "right": "any_resource",
+          "policy": "inline",
+          "actions": [
+            "rds:CopyDBSnapshot",
+            "rds:ModifyDBSnapshotAttribute"
+          ],
+          "resources": [
+            "*"
+          ],
+          "more_resources": 0,
+          "except_listed": false,
+          "conditional": false
+        }
+      ],
+      "trusted_by": [
+        "arn:aws:iam::999988887777:root"
+      ],
+      "boundary": false,
       "internet_facing": false,
       "public_instances": [],
       "node_role": false,
@@ -198,6 +365,8 @@
       "app": "shop/general"
     }
   ],
+  "admin_users": [],
+  "limited_admin_users": [],
   "state_bucket": {
     "status": "checked",
     "bucket": "acme-terraform-state",
@@ -205,17 +374,20 @@
       {
         "role": "deploy-admin",
         "app": false,
-        "conditional": false
+        "conditional": false,
+        "limited": []
       },
       {
         "role": "image-resizer",
         "app": true,
-        "conditional": false
+        "conditional": false,
+        "limited": []
       }
     ],
     "users": [
       "ci-uploader"
     ],
+    "limited_users": [],
     "bucket_policy": [
       {
         "principal": "arn:aws:iam::999988887777:role/backup",
@@ -229,27 +401,42 @@
     {
       "title": "Take full control away from: `deploy-admin`",
       "why": "these roles can give themselves any permission in the account",
-      "step": "Step 2, then Step 4"
+      "step": "Step 2, then Step 4",
+      "count": 1,
+      "tab": "roles",
+      "filter": "full"
     },
     {
       "title": "Cut the access of internet-facing roles: `image-resizer`",
       "why": "an attacker who gets into the app gets all of this access",
-      "step": "Step 2, then Step 4"
+      "step": "Step 2, then Step 4",
+      "count": 1,
+      "tab": "roles",
+      "filter": "internet"
     },
     {
       "title": "Turn on GuardDuty in 1 region(s): `eu-west-1`",
       "why": "nothing is watching for stolen credentials there",
-      "step": "Step 1"
+      "step": "Step 1",
+      "count": 1,
+      "tab": "guardduty",
+      "filter": ""
     },
     {
       "title": "Stop app roles reading Terraform state: `image-resizer`",
       "why": "state can hold passwords and keys in plain text",
-      "step": "Step 3"
+      "step": "Step 3",
+      "count": 1,
+      "tab": "state",
+      "filter": ""
     },
     {
       "title": "Tighten the metadata service on 2 server(s): `image-resizer`, `shop-node-1`",
       "why": "version 1 or a hop limit above 1 makes the server role easier to steal. Test first, this can break apps",
-      "step": "Step 2 (On EKS, block the node's role)"
+      "step": "Step 2 (On EKS, block the node's role)",
+      "count": 2,
+      "tab": "servers",
+      "filter": ""
     }
   ],
   "not_checked": [
@@ -266,7 +453,12 @@
     {
       "what": "limit",
       "region": "all",
-      "why": "Full effective access. Deny rules, conditions, permissions boundaries, service control policies, session policies and most resource policies were not evaluated."
+      "why": "Full effective access. A Deny with no condition on every resource removes a right. Other Deny rules, conditions and permissions boundaries are only marked as a possible limit. Service control policies, session policies and most resource policies were not evaluated. AWS's policy simulator was not used."
+    },
+    {
+      "what": "limit",
+      "region": "all",
+      "why": "Who can read each secret, one by one. Secret policies and encryption keys were not read."
     },
     {
       "what": "limit",
@@ -291,12 +483,17 @@
     {
       "what": "limit",
       "region": "all",
-      "why": "Roles of Lambda functions, ECS tasks and other services were not tied to internet exposure. EC2 counts as internet-facing if it has a public IP or sits behind an internet-facing load balancer. Firewall rules were not checked."
+      "why": "Lambda functions and ECS tasks were not read. Their roles were not tied to internet exposure. EC2 counts as internet-facing if it has a public IP or sits behind an internet-facing load balancer. Firewall rules were not checked."
     },
     {
       "what": "limit",
       "region": "all",
       "why": "Inside Kubernetes. Pod roles come from EKS Pod Identity and IRSA trust rules only."
+    },
+    {
+      "what": "limit",
+      "region": "all",
+      "why": "Which users, roles and keys are unused."
     },
     {
       "what": "limit",

@@ -326,7 +326,7 @@ def test_write_warning_only_for_a_real_write_permission_and_names_it(tmp_path):
         (tmp_path / name).mkdir()
         r = run(tmp_path / name, variant(tmp_path / name, "tidy", {
             "iam get-account-authorization-details Role": {"RoleDetailList": [
-                made_up_role("security-audit", actions)]}}), "--preflight")
+                made_up_role("security-audit", actions)]}}))
         if name == "plain":
             assert "change things" not in r.stdout
         else:
@@ -337,9 +337,7 @@ def test_nothing_is_scanned_until_the_account_is_confirmed(tmp_path):
     r = run(tmp_path, "risky", confirm=False, stdin="no\n")
     assert r.returncode != 0 and not r.md
     assert ACCOUNT in r.stdout and "us-east-1" in r.stdout
-    assert "may be able to change things" in r.stdout and "read-only role" in r.stdout
-    ops = {c[1] for c in r.calls}
-    assert ops <= {"get-caller-identity", "describe-regions", "get-account-authorization-details"}
+    assert {c[1] for c in r.calls} <= {"get-caller-identity", "describe-regions"}
 
 
 def test_end_to_end_on_three_made_up_accounts(tmp_path):

@@ -4,12 +4,16 @@ This checks one AWS account for the risks described in the guide [How to reduce 
 
 It only reads settings and logs. It changes nothing.
 
+You get a dashboard, `report.html`, that opens in your browser with no network access:
+
+![The dashboard for a made-up account: a verdict, counts you can click, and the things to fix first](docs/report.png)
+
 ## What the report covers
 
-Roles that can give themselves full control of the account (`*` or `iam:*` on every resource) come first.
+People and roles that can take full control of the account come first. That means `*` or `iam:*` on every resource, or a permission that lets them make themselves admin, such as attaching a policy. Where a Deny rule, a condition or a permissions boundary might limit a right, the report says so and counts it separately.
 
 1. Signs that someone is already in: new users and keys, role changes, turned-off logging, Bedrock (AWS AI model) use, and GuardDuty (the AWS threat detection service) in each region.
-2. Roles with too much access, internet-facing apps first.
+2. IAM users who can take full control, directly or through a group, and roles with too much access.
 3. EC2 and EKS metadata service settings, and pod roles where AWS shows them.
 4. Which roles can read your Terraform state bucket, if you name it.
 5. Up to five things to fix first, with the guide step for each.
@@ -24,7 +28,7 @@ It also lists what it could not check. A short report does not mean the account 
 
 ## Who sees your data
 
-- The script runs on your machine and writes `report.md` and `report.json` there. Nothing is sent to Facets and there is no telemetry.
+- The script runs on your machine and writes `report.html`, `report.md` and `report.json` there, readable only by you. Nothing is sent to Facets and there is no telemetry.
 - **If an AI tool runs it for you, that tool reads your role names and findings.** They go to the company that runs the model. If you do not want that, run the script yourself (below).
 - The report lists weak spots. Keep it private.
 
@@ -78,7 +82,8 @@ aws iam put-role-policy --role-name blast-radius-check --policy-name blast-radiu
 ## Limits
 
 - The read-only policy and the Terraform state bucket check have been tested on made-up data and on a real account.
-- It does not work out full effective access. It reads role policies and flags patterns. It does not apply Deny rules, conditions, permissions boundaries or service control policies.
+- It does not work out full effective access. A Deny rule with no condition on every resource removes a right. Other Deny rules, conditions and permissions boundaries are only marked as a possible limit. Service control policies are not read, and AWS's policy simulator is not used.
+- It does not say who can read each secret, does not read Lambda or ECS, and does not look for unused users, roles or keys.
 - CloudTrail Event history covers 90 days and does not include data events such as S3 file reads.
 - It does not check who can reach a server through firewall rules, or look inside Kubernetes.
 - It works in the standard AWS partition. China and GovCloud were not tried.
@@ -95,6 +100,10 @@ python3 -m pytest
 ```
 
 The tests use a fake AWS CLI and made-up data. They never call AWS.
+
+## Security
+
+To report a security problem, see [SECURITY.md](SECURITY.md).
 
 ## Licence
 

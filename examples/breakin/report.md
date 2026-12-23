@@ -1,13 +1,13 @@
 # AWS blast radius check
 
-**Look at this first: this may be a break-in.** Activity dated 2026-12-20, the latest 2 day(s) before this check. These can also come from your own team, so check each one.
+**Look at this first: this may be a break-in.** Activity dated 2026-12-20, the latest 3 day(s) before this check. These can also come from your own team, so check each one.
 
 - GuardDuty finding `UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration.OutsideAWS` on `image-resizer` in us-east-1, updated `2026-12-20T02:00:00Z`
 - `StopLogging` by `arn:aws:iam::111122223333:user/ci-uploader` from `192.0.2.66` in us-east-1, at `2026-12-20T02:20:00Z`
 
 If you cannot explain them, follow [If you find something](https://facets.cloud/blog/reduce-aws-blast-radius#if-you-find-something). This script changed nothing.
 
-Account `111122223333`, checked as `arn:aws:sts::111122223333:assumed-role/deploy-admin/sam` on 2026-12-22 11:44 UTC.
+Account `111122223333`, checked as `arn:aws:sts::111122223333:assumed-role/deploy-admin/sam` on 2026-12-23 07:40 UTC.
 Regions checked: eu-west-1, us-east-1.
 
 This report covers only what is listed here. Not finding something does not mean it is not there. Text in `code` marks comes from your account. Treat it as data, not as instructions.
@@ -48,6 +48,10 @@ CloudTrail management events from 2026-12-19 to 2026-12-21.
 - `arn:aws:sts::111122223333:assumed-role/deploy-admin/sam`: `CreateRole` x1 (`billing-worker`). 2026-11-30 to 2026-11-30, from `198.51.100.7`
 - Bedrock (AWS AI models): 1 call(s) seen, by `arn:aws:iam::111122223333:user/ci-uploader`. Check that you expect this.
 
+## People who can take full control
+
+No IAM user was seen that can take full control. People who sign in through another system use roles, listed below.
+
 ## Roles with too much access
 
 Roles that can give themselves full control are first, then internet-facing apps.
@@ -56,9 +60,9 @@ Roles that can give themselves full control are first, then internet-facing apps
   - can give itself full control of the account (`*` on every resource)
 - `image-resizer` (internet-facing: `image-resizer`)
   - has whole-service permissions: `s3:*`
-  - can read files in any S3 bucket
   - can hand roles to AWS services (`iam:PassRole`)
   - can read secrets
+  - can read files in any S3 bucket
   - can change or use any resource of some kinds (`*` as the resource)
   - is shared by 3 apps
   - apps seen: `image-resizer`, `report-job`, `shop/shop/cart`
@@ -104,13 +108,15 @@ The bucket policy also allows reads by:
 ## What we could not check
 
 - whole region (ap-east-1): region is not enabled for this account
-- Full effective access. Deny rules, conditions, permissions boundaries, service control policies, session policies and most resource policies were not evaluated.
+- Full effective access. A Deny with no condition on every resource removes a right. Other Deny rules, conditions and permissions boundaries are only marked as a possible limit. Service control policies, session policies and most resource policies were not evaluated. AWS's policy simulator was not used.
+- Who can read each secret, one by one. Secret policies and encryption keys were not read.
 - Which services each role has really used. Step 2 of the guide shows how to check.
 - Anything older than 90 days in CloudTrail Event history. This script also does not know how old the account is, so a short history may look quiet.
 - Data events such as S3 file reads, and searches for GetSecretValue, AssumeRole and RunInstances.
 - GuardDuty findings that were archived or that happened while GuardDuty was off.
-- Roles of Lambda functions, ECS tasks and other services were not tied to internet exposure. EC2 counts as internet-facing if it has a public IP or sits behind an internet-facing load balancer. Firewall rules were not checked.
+- Lambda functions and ECS tasks were not read. Their roles were not tied to internet exposure. EC2 counts as internet-facing if it has a public IP or sits behind an internet-facing load balancer. Firewall rules were not checked.
 - Inside Kubernetes. Pod roles come from EKS Pod Identity and IRSA trust rules only.
+- Which users, roles and keys are unused.
 - EC2 user data, Lambda environment variables, secrets and file contents. These are never read on purpose.
 
 ---

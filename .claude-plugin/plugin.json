@@ -1,6 +1,6 @@
 {
   "name": "aws-blast-radius",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Read-only check of one AWS account for blast radius risks.",
   "author": {
     "name": "Facets.cloud",

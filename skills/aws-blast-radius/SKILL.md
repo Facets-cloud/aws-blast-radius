@@ -23,7 +23,7 @@ description: Read-only check of one AWS account for blast radius risks. It looks
    python3 <skill folder>/scripts/scan.py --preflight --profile NAME
    ```
 
-3. Show the user the account ID, identity and regions, and any warning that this identity may be able to change things (suggest the read-only role in `references/iam-policy.json`). Ask them to confirm, then stop and wait. Do not confirm for them.
+3. Show the user the account ID, identity and regions, and any warning. Ask them to confirm, then stop and wait. Do not confirm for them.
 4. After they say yes:
 
    ```bash
@@ -32,13 +32,27 @@ description: Read-only check of one AWS account for blast radius risks. It looks
 
    It reads page by page and prints its progress. It takes several minutes, and much longer on a big account. Run it with a long timeout or in the background, and let it finish. Do not stop it and report a partial result.
 
+   Near the start of its output the script may warn that this identity is able to change things. If it does, tell the user and suggest the read-only role in `references/iam-policy.json`.
+
    Leave out `--state-bucket` if there is none. `--regions us-east-1,eu-west-1` limits the regions. A scan of all regions can take several minutes.
 
-5. Read `blast-radius-report/report.md` and reply in this order:
+5. After every run, open the dashboard for the user. Always do this, without being asked:
+
+   ```bash
+   open blast-radius-report/report.html        # macOS
+   xdg-open blast-radius-report/report.html    # Linux
+   start blast-radius-report\report.html       # Windows
+   ```
+
+   Use the folder you gave to `--out`. If you cannot open a browser (a remote or headless machine, or the command fails), give the user the full path to `report.html`.
+
+6. Then read `blast-radius-report/report.md` and reply with a short summary, in this order:
    1. If it says this may be a break-in: say that first, with the dates, and list the signs. For each flagged identity say what worked before what was refused, and whether its keys are active, inactive or deleted. Point to "If you find something" in the guide. Change nothing.
    2. The five things to fix first, with why and the guide step.
-   3. What could not be checked, including every missing permission or region.
+   3. What could not be checked, including every missing permission or region. Group them; the full list is in the dashboard.
    4. Where the report files are.
    5. The report's last line about the free assessment, once, as written.
+
+Where the report says "its policies allow this, but ... may limit it", keep those words. Do not state that right as a fact.
 
 Do not add findings, risks or promises that are not in the report.
