@@ -1,6 +1,6 @@
 # AWS blast radius check
 
-Account `111122223333`, checked as `arn:aws:sts::111122223333:assumed-role/deploy-admin/sam` on 2026-12-23 09:09 UTC.
+Account `111122223333`, checked as `arn:aws:sts::111122223333:assumed-role/deploy-admin/sam` on 2026-12-22 12:00 UTC.
 Regions checked: eu-west-1, us-east-1.
 
 Only account 111122223333 was checked.

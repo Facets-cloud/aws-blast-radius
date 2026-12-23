@@ -8,6 +8,8 @@ You get a dashboard, `report.html`, that opens in your browser with no network a
 
 ![The dashboard for a made-up account: a verdict, counts you can click, and the things to fix first](docs/report.png)
 
+**See a sample:** [`examples/breakin/report.html`](examples/breakin/report.html), written by the script from a made-up account. GitHub shows only the source of an HTML file, so download it and open it in a browser. The same findings as text: [`examples/breakin/report.md`](examples/breakin/report.md).
+
 ## What the report covers
 
 People and roles that can take full control of the account come first. That means `*` or `iam:*` on every resource, or a permission that lets them make themselves admin, such as attaching a policy. Where a Deny rule, a condition or a permissions boundary might limit a right, the report says so and counts it separately.
@@ -94,7 +96,11 @@ aws iam put-role-policy --role-name blast-radius-check --policy-name blast-radiu
 
 ## Examples
 
-[`examples/`](examples) holds reports from three made-up accounts: tidy, risky, and one with signs of a break-in.
+[`examples/`](examples) holds reports from three made-up accounts: tidy, risky, and one with signs of a break-in. The script writes them; do not edit them by hand. After changing the script, rebuild them with one command (a test fails if they are stale):
+
+```bash
+python3 examples/build.py
+```
 
 ## Tests
 

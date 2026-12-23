@@ -1,13 +1,13 @@
 # AWS blast radius check
 
-**Look at this first: this may be a break-in.** Activity dated 2026-12-20, the latest 3 day(s) before this check. These can also come from your own team, so check each one.
+**Look at this first: this may be a break-in.** Activity dated 2026-12-20, the latest 2 day(s) before this check. These can also come from your own team, so check each one.
 
 - GuardDuty finding `UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration.OutsideAWS` on `image-resizer` in us-east-1, updated `2026-12-20T02:00:00Z`
 - `StopLogging` by `arn:aws:iam::111122223333:user/ci-uploader` from `192.0.2.66` in us-east-1, at `2026-12-20T02:20:00Z`
 
 If you cannot explain them, follow [If you find something](https://facets.cloud/blog/reduce-aws-blast-radius#if-you-find-something). This script changed nothing.
 
-Account `111122223333`, checked as `arn:aws:sts::111122223333:assumed-role/deploy-admin/sam` on 2026-12-23 09:09 UTC.
+Account `111122223333`, checked as `arn:aws:sts::111122223333:assumed-role/deploy-admin/sam` on 2026-12-22 12:00 UTC.
 Regions checked: eu-west-1, us-east-1.
 
 Only account 111122223333 was checked.
