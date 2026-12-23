@@ -1,9 +1,7 @@
 "use strict";
 // Everything from the AWS account is written with textContent (through el), never as HTML.
 const D = JSON.parse(document.getElementById("data").textContent);
-// Rows that fit on one screen, so a tab is paged instead of scrolled.
-const fit = () => innerWidth <= 620 ? 3 : Math.max(5, Math.floor((innerHeight - 460) / 52));
-let pageSize = fit();
+let printing = false;
 const redraws = [];
 
 function el(tag, props, ...children) {
@@ -13,7 +11,7 @@ function el(tag, props, ...children) {
     else if (value !== false && value !== null && value !== undefined) node.setAttribute(key, value);
   }
   for (const child of children.flat()) {
-    if (child !== null && child !== undefined && child !== false) node.append(child);
+    if (child !== null && child !== undefined && child !== false && child !== "") node.append(child);
   }
   return node;
 }
@@ -28,11 +26,11 @@ function focusAgain(host, index) {
   if (index >= 0) host.querySelectorAll("button, summary")[index]?.focus();
 }
 
-// A table with search, sort and pages. An opened row takes the whole table, so nothing scrolls far.
+// A table with search and sort that shows every row. An opened row takes the whole table.
 function table(spec) {
   const host = el("div");
   const body = el("div");
-  let open = null, page = 0, query = "", sort = null, down = false;
+  let open = null, back = 0, query = "", sort = null, down = false;
   function draw() {
     const focused = focusIndex(body);
     let rows = spec.rows();
@@ -42,19 +40,20 @@ function table(spec) {
       rows = [...rows].sort((a, b) => (value(a) > value(b) ? 1 : value(a) < value(b) ? -1 : 0) * (down ? -1 : 1));
     }
     const key = row => spec.key ? spec.key(row) : row;
-    // spec.share shrinks the page for tables whose rows are tall.
-    const size = spec.share ? Math.max(3, Math.floor(pageSize * spec.share)) : pageSize;
-    const opened = spec.detail && pageSize !== Infinity ? rows.find(r => key(r) === open) : undefined;
-    const pages = Math.max(1, Math.ceil(rows.length / size));
-    page = Math.min(page, pages - 1);
-    const head = el("tr", null, spec.columns.map((c, i) => el("th", { scope: "col" }, c.sort
+    const opened = spec.detail && !printing ? rows.find(r => key(r) === open) : undefined;
+    const head = el("tr", null, spec.columns.map((c, i) => el("th", { scope: "col", width: spec.widths && spec.widths[i] + "%" }, c.sort
       ? button(c.title + (sort === i ? (down ? " (high to low)" : " (low to high)") : ""), () => {
         down = sort === i && !down; sort = i; draw();
       })
       : c.title)));
     const lines = [];
-    (opened === undefined ? rows.slice(page * size, (page + 1) * size) : [opened]).forEach(row => {
-      const toggle = () => { open = open === key(row) ? null : key(row); draw(); };
+    (opened === undefined ? rows : [opened]).forEach(row => {
+      // Closing a row goes back to the same place in the list.
+      const toggle = () => {
+        if (open === key(row)) return close();
+        open = key(row); back = scrollY; draw();
+        if (host.getBoundingClientRect().top < 0) host.scrollIntoView();
+      };
       lines.push(el("tr", { class: spec.rowClass ? spec.rowClass(row) : null }, spec.columns.map((c, i) =>
         el("td", { "data-label": i ? c.title : null }, i === 0 && spec.detail
           ? button(c.cell(row), toggle, { class: "open", "aria-expanded": String(opened !== undefined) })
@@ -63,25 +62,22 @@ function table(spec) {
         lines.push(el("tr", { class: "detail" }, el("td", { colspan: spec.columns.length }, spec.detail(row))));
       }
     });
-    const pager = opened !== undefined ? button("Back to the list", () => { open = null; draw(); })
-      : pages > 1 ? el("div", { class: "pager" },
-        button("Previous", () => { page = Math.max(0, page - 1); draw(); }),
-        "Page " + (page + 1) + " of " + pages + ", " + rows.length + " rows",
-        button("Next", () => { page = Math.min(pages - 1, page + 1); draw(); })) : null;
+    const done = opened !== undefined ? button("Back to the list", close) : null;
     body.replaceChildren(rows.length
       ? el("table", null, el("thead", null, head), el("tbody", null, lines))
-      : soft(spec.empty || "Nothing matches."), pager || "");
+      : soft(spec.empty || "Nothing matches."), done || "");
     focusAgain(body, focused);
   }
+  function close() { open = null; draw(); scrollTo(0, back); }
   if (spec.search) {
     host.append(el("div", { class: "controls" },
       el("input", { type: "search", placeholder: "Search", "aria-label": "Search this table",
-        oninput: e => { query = e.target.value.toLowerCase(); page = 0; open = null; draw(); } })));
+        oninput: e => { query = e.target.value.toLowerCase(); open = null; draw(); } })));
   }
   host.append(body);
   draw();
   redraws.push(draw);
-  host.redraw = () => { page = 0; open = null; draw(); };
+  host.redraw = () => { open = null; draw(); };
   return host;
 }
 const column = (title, cell, sort) => ({ title, cell, sort: sort === false ? null : sort || (r => String(cell(r))) });
@@ -97,13 +93,17 @@ const words = r => [
 const usedBy = r => r.internet ? "Exposed server" : r.pod ? "Pod or EKS node"
   : r.used ? "Server or app" : "No server or pod seen";
 
+// Servers in one group often share a name. Say it once, with how many.
+const counted = names => [...names.reduce((found, n) => found.set(n, (found.get(n) || 0) + 1), new Map())]
+  .map(([n, times]) => times > 1 ? n + " (" + times + " servers)" : n);
+
 function roleDetail(r) {
   const sentences = [...Object.values(r.can), ...Object.values(r.limited)];
   return el("div", { class: "role-detail" },
     el("h3", null, "What it can do"), list(sentences.map(s => "This role " + s + ".")),
     r.grants.length ? [el("h3", null, "Permissions behind it"), table({
       rows: () => r.grants,
-      share: 0.34,
+      widths: [16, 24, 30, 30],
       columns: [
         column("For", g => label[g.right] || g.right),
         column("Policy", g => g.policy || "no name"),
@@ -121,7 +121,7 @@ function roleDetail(r) {
       ? soft("Conditions were not tested.") : null,
     r.apps.length ? [el("h3", null, "Apps using it"), list(r.apps)] : null,
     r.servers.length ? [el("h3", null, "Open servers using it"),
-      r.exposure ? el("p", null, r.exposure + ".") : null, list(r.servers)] : null,
+      r.exposure ? el("p", null, r.exposure + ".") : null, list(counted(r.servers))] : null,
     r.used || r.apps.length ? null : soft("No server or pod seen using it. That does not mean it is unused."),
     r.notes.length ? [el("h3", null, "Notes"), list(r.notes)] : null);
 }
@@ -138,7 +138,13 @@ function events(found) {
 
 // The account is named at the top of the page, so names drop that part of the address.
 const short = who => who.replace(/^arn:aws:(iam|sts)::\d{12}:/, "");
-const kept = text => el("span", { class: "nowrap" }, text);
+// A borrowed role's session often repeats the role's name. Show the role once, then what differs.
+function actor(who) {
+  const [, role, session] = short(who).match(/^assumed-role\/([^/]+)\/(.+)$/) || [];
+  if (!role) return short(who);
+  return el("div", null, "assumed-role/" + role,
+    el("div", { class: "soft" }, "session " + session.replace(role, "\u2026")));
+}
 
 function changesPanel() {
   let person = "", event = "";
@@ -146,19 +152,19 @@ function changesPanel() {
     el("option", { value: "" }, text),
     [...new Set(D.changes.map(c => c[field]))].sort().map(v => el("option", { value: v }, short(v))));
   const view = table({
-    share: 0.34,
     rows: () => D.changes.filter(c => (!person || c.who === person) && (!event || c.event === event)),
     search: c => c.who + " " + c.event + " " + c.targets.join(" ") + " " + c.from.join(" "),
     empty: "No matching changes were seen in the searches that ran.",
+    widths: [22, 14, 9, 6, 10, 10, 16, 13],
     columns: [
-      column("Person or role", c => short(c.who), c => short(c.who)),
-      column("Event", c => kept(c.event), c => c.event),
-      column("Result", c => c.worked ? kept("Worked") : "Refused or failed", c => c.worked),
+      column("Person or role", c => actor(c.who), c => short(c.who)),
+      column("Event", c => c.event),
+      column("Result", c => c.worked ? "Worked" : "Refused or failed", c => c.worked),
       column("Times", c => c.n, c => c.n),
-      column("First", c => kept(c.first), c => c.first),
-      column("Last", c => kept(c.last), c => c.last),
+      column("First", c => c.first),
+      column("Last", c => c.last),
       column("On", c => c.targets.join(", ")),
-      column("From", c => c.from.join(", ")),
+      column("From", c => c.from.length ? el("div", null, c.from.map(a => el("div", null, a))) : "", c => c.from.join(", ")),
     ],
   });
   return el("div", null,
@@ -183,6 +189,7 @@ function statePanel() {
       rows: () => rows,
       search: r => r.who,
       empty: "No role or person was seen with read access.",
+      widths: [50, 30, 20],
       columns: [column("Who", r => r.who), column("Type", r => r.type), column("Can read", r => r.sure)],
     }),
     el("h3", null, "Bucket policy"),
@@ -200,7 +207,7 @@ const roleColumns = () => [
 ];
 // Only the list under an action marks its rows "listed".
 const roleTable = (rows, more) => table({
-  rows, key: r => r.name, rowClass: () => "role-row", columns: roleColumns(), detail: roleDetail, ...more,
+  rows, key: r => r.name, rowClass: () => "role-row", widths: [34, 52, 14], columns: roleColumns(), detail: roleDetail, ...more,
 });
 
 const reach = i => [i.public_ip ? "has a public IP" : "",
@@ -211,11 +218,14 @@ const canDo = role => !role ? "Not known" : roleOf(role) ? words(roleOf(role)) :
 
 const serverTable = (rows, mark) => table({
   rows: () => rows,
+  search: i => [i.name, i.id, i.region, i.cluster, i.role].join(" "),
   rowClass: () => mark,
+  widths: [19, 17, 9, 13, 19, 13, 10],
   columns: [
     column("Server", i => i.name || i.id),
-    column("ID", i => kept(i.id), i => i.id),
+    column("ID", i => i.id),
     column("Region", i => i.region),
+    column("EKS cluster", i => i.cluster || "none"),
     column("Open to the internet", reach),
     column("Role", i => i.role || "none seen"),
     column("Role key protection", i => !i.metadata_on ? "off" : (i.tokens === "required" ? "new version only" : "old version allowed")
@@ -228,6 +238,7 @@ const peopleTable = mark => table({
   search: p => p.user + " " + p.groups.join(" "),
   empty: "No AWS user was seen that can take full control.",
   rowClass: () => mark,
+  widths: [35, 45, 20],
   columns: [
     column("Person", p => p.user),
     column("Gets it through", p => [p.own_policy ? "their own policies" : "", ...p.groups.map(g => "group " + g)]
@@ -241,6 +252,7 @@ const keyTable = mark => table({
   search: k => k.user,
   empty: "No active key older than 90 days was seen.",
   rowClass: () => mark,
+  widths: [35, 25, 20, 20],
   columns: [
     column("Person", k => k.user),
     column("Key ending", k => k.key_ends),
@@ -259,10 +271,11 @@ function actionList(a) {
   if (a.kind === "regions") return table({
     rows: () => D.guardduty.filter(e => wanted.has(e.region)),
     rowClass: () => "listed",
+    widths: [40, 30, 30],
     columns: [column("Region", e => e.region), column("Threat alarms", e => e.status === "on" ? "On" : "Off"),
       column("Open alerts", e => e.status === "on" ? String(e.findings.length) : "none read")],
   });
-  return table({ rows: () => a.rows, rowClass: () => "listed", columns: [column("Name", n => n)] });
+  return table({ rows: () => a.rows, rowClass: () => "listed", widths: [100], columns: [column("Name", n => n)] });
 }
 
 // ------------------------------------------------------------- who has access
@@ -284,49 +297,23 @@ const whoViews = () => [
 // ------------------------------------------------------------- what is reachable
 
 function reachViews() {
-  const groups = new Map();
-  D.servers.forEach(i => {
-    const key = JSON.stringify([i.cluster || i.group || i.name || i.id, i.region, i.role || ""]);
-    if (!groups.has(key)) groups.set(key, { app: i.cluster || i.group || i.name || i.id, region: i.region,
-      cluster: i.cluster, role: i.role || "", servers: [] });
-    groups.get(key).servers.push(i);
-  });
-  const open = g => g.servers.filter(i => i.public_ip || i.balancers?.length).length;
-  const rows = [...groups.values()].sort((a, b) => open(b) - open(a));
-  const serverRows = w => (w.type === "EKS nodes" || w.type === "EC2 servers") && w.exposed !== "No running server seen";
-  const apps = D.workloads.filter(w => !serverRows(w))
-    .sort((a, b) => (a.exposed === "Not known") - (b.exposed === "Not known"));
+  const serverRows = w => w.type === "EKS nodes" || w.type === "EC2 servers";
+  const serversOf = w => D.servers.filter(i => serverRows(w)
+    && (i.cluster || i.group || i.name || i.id) === w.app && (i.role || "") === w.role);
+  // Apps whose exposure is not known go last.
+  const apps = [...D.workloads].sort((a, b) => (a.exposed === "Not known") - (b.exposed === "Not known"));
   return [
-    ["groups", "Server groups", () => table({
-      rows: () => rows,
-      search: g => g.app + " " + g.role + " " + g.servers.map(i => i.id + " " + i.name).join(" "),
-      empty: "No running EC2 server was seen in the regions that could be read.",
-      columns: [
-        column("Server group", g => g.app + (g.cluster ? " (EKS nodes)" : "")),
-        column("Servers", g => g.servers.length, g => g.servers.length),
-        column("Reachable from the internet", g => open(g) + " of " + g.servers.length, open),
-        column("Role", g => g.role || "none seen"),
-        column("What it can do", g => canDo(g.role)),
-      ],
-      detail: g => {
-        const images = D.workloads.filter(w => serverRows(w) && w.app === g.app && w.role === g.role)
-          .flatMap(w => w.images || []);
-        return el("div", null, serverTable(g.servers),
-          images.length ? [el("h3", null, "Images pulled"), table({ rows: () => images, share: 0.34,
-            columns: [column("Image", n => n)] })] : null,
-          roleOf(g.role) ? roleDetail(roleOf(g.role)) : null);
-      },
-    })],
-    ["apps", "Apps and their roles", () => el("div", null,
+    ["workloads", "Workloads", () => el("div", null,
     soft("Which pods (running apps) sit behind a service is not known. Lambda and ECS were not checked."),
     D.seen_days ? soft("\"Seen\" covers the last " + D.seen_days + " days of the activity log. Empty does not mean unused.") : null,
     D.seen_window.length ? list(D.seen_window) : null,
     table({
       rows: () => apps,
-      share: 0.56,
-      search: w => [w.app, w.type, w.role, w.exposed, canDo(w.role), w.seen].join(" "),
-      empty: "No app was seen.",
+      search: w => [w.app, w.type, w.role, w.exposed, canDo(w.role), w.seen, ...(w.images || []),
+        ...serversOf(w).map(i => i.id + " " + i.name)].join(" "),
+      empty: "No app was seen: no EC2 server, service account role or public load balancer.",
       rowClass: () => "workload-row",
+      widths: [22, 11, 19, 16, 20, 12],
       columns: [
         column("App", w => w.app),
         column("Type", w => w.type),
@@ -335,10 +322,15 @@ function reachViews() {
         column("Open to the internet", w => w.exposed),
         column("Seen", w => w.seen || ""),
       ],
-      detail: w => el("div", null, roleOf(w.role) ? roleDetail(roleOf(w.role)) : soft(w.role
-        ? "Nothing was flagged for the role " + w.role + ". This does not mean it is safe."
-        : "Which role serves this is not known without Kubernetes access.")),
+      detail: w => el("div", null,
+        serversOf(w).length ? [el("h3", null, "Servers"), serverTable(serversOf(w))] : null,
+        w.images?.length ? [el("h3", null, "Images pulled"), list(w.images)] : null,
+        roleOf(w.role) ? roleDetail(roleOf(w.role)) : soft(w.role
+          ? "Nothing was flagged for the role " + w.role + ". This does not mean it is safe."
+          : "Which role serves this is not known without Kubernetes access.")),
     }))],
+    ["servers", "Servers", () => D.servers.length ? serverTable(D.servers)
+      : soft("No running EC2 server was seen in the regions that could be read.")],
   ];
 }
 
@@ -349,9 +341,9 @@ const evidence = i => el("div", null,
   i.keys.length ? list(i.keys.map(k => "Key ending " + k.end + ": " + k.state)) : soft(i.key_note || "No key to show."),
   table({
     rows: () => i.days,
-    share: 0.34,
     empty: "Nothing was seen.",
-    columns: [column("Day", d => el("span", { class: "nowrap" }, d.day), d => d.day),
+    widths: [12, 44, 44],
+    columns: [column("Day", d => d.day),
       column("Worked", d => events(d.worked), false),
       column("Refused or failed", d => events(d.refused), false)],
   }),
@@ -384,6 +376,7 @@ function threatPanel() {
     found.length ? table({
       rows: () => found,
       search: f => f.type + " " + f.resource + " " + f.region,
+      widths: [12, 40, 30, 18],
       columns: [column("Severity", f => f.severity, f => f.severity), column("Alert", f => f.type),
         column("Resource", f => f.resource), column("Region", f => f.region)],
     }) : soft("No open alert was read."));
@@ -394,9 +387,9 @@ function coverageViews() {
     ["missed", "Not checked", () => el("div", null,
       table({
         rows: () => D.missed,
-        share: 0.34,
         search: m => m.what + " " + m.why,
         empty: "Every read worked. The limits still apply.",
+        widths: [30, 52, 18],
         columns: [column("What", m => m.what), column("Why", m => m.why), column("Region", m => m.regions.join(", "))],
       }),
       D.switched_off.length ? soft(plural(D.switched_off.length, "region is", "regions are")
@@ -405,6 +398,7 @@ function coverageViews() {
     D.others.length ? ["others", "Other accounts", () => table({
       rows: () => D.others,
       search: a => a.name + " " + a.id,
+      widths: [60, 40],
       columns: [column("Account", a => a.name), column("ID", a => a.id)],
     })] : null,
     ["alarms", "Threat alarms", threatPanel],
@@ -544,6 +538,6 @@ function start() {
 
 window.addEventListener("popstate", route);
 window.addEventListener("hashchange", route);
-window.addEventListener("beforeprint", () => { pageSize = Infinity; redraws.forEach(d => d()); });
-window.addEventListener("afterprint", () => { pageSize = fit(); redraws.forEach(d => d()); });
+window.addEventListener("beforeprint", () => { printing = true; redraws.forEach(d => d()); });
+window.addEventListener("afterprint", () => { printing = false; redraws.forEach(d => d()); });
 start();

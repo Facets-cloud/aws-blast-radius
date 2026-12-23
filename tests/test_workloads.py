@@ -65,13 +65,15 @@ def test_public_services_are_named_and_a_classic_balancer_counts(tmp_path):
 
 
 @browser
-def test_reachable_tab_lists_server_groups_and_apps_with_their_roles(tmp_path):
-    run(tmp_path, account(tmp_path))
+def test_reachable_tab_names_every_workload_and_server(tmp_path):
+    r = run(tmp_path, account(tmp_path))
     shown = dom(tmp_path / "out" / "report.html", tmp_path / "profile")
-    assert 'data-tab="reach"' in shown and "legacy-web" in shown
-    # The server row is a server group now; the apps table holds the other three.
-    assert shown.count('class="workload-row"') == 3
-    assert "pay/worker" in shown and "pay-worker" in shown
+    reach = shown[shown.index('id="panel-reach"'):shown.index('id="panel-activity"')]
+    # Workloads come first: app or service account, Kubernetes service, server, each as its own row.
+    assert reach.index('data-view="workloads"') < reach.index('data-view="servers"')
+    assert reach.count('class="workload-row"') == len(r.json["workloads"]) == 4
+    assert all(name in reach for name in ("pay/worker", "pay-worker", "shop/web", "shop/checkout", "legacy-web"))
+    assert "i-0aaa" in reach and "EKS cluster" in reach
 
 
 def trail(name, when, identity, params, error=None):

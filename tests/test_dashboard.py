@@ -85,7 +85,7 @@ def test_see_them_opens_a_tab_with_as_many_rows_and_a_way_back(tmp_path, fixture
 
 
 @browser
-def test_300_roles_stay_quick_and_paged(tmp_path):
+def test_300_roles_stay_quick_and_all_listed(tmp_path):
     roles = [made_up_role(f"role-{n:03d}", ["iam:*"] if n % 3 else ["s3:GetObject"], outside=True)
              for n in range(300)]
     run(tmp_path, variant(tmp_path, "tidy", {
@@ -93,7 +93,7 @@ def test_300_roles_stay_quick_and_paged(tmp_path):
     started = time.time()
     shown = dom(tmp_path / "out" / "report.html", tmp_path / "profile", "#fix=full")
     assert time.time() - started < 15 and count(shown, "full") == 200
-    assert 0 < listed(shown) <= 20, "one screen of rows, not 200"
+    assert listed(shown) == 200 and 'class="pager"' not in shown, "the whole list, no pages"
 
 
 def made_up_report(tmp_path, **changes):
