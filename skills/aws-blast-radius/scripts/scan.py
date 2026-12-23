@@ -2,7 +2,8 @@
 """Read-only check of one AWS account for blast radius risks.
 
 Needs Python 3.9 or later and the AWS CLI. Every AWS call goes through Aws.call,
-which refuses anything that is not listed in ALLOWED.
+which refuses anything that is not listed in ALLOWED. With --kubeconfig it also needs
+kubectl; those reads are listed in kube.py.
 """
 import argparse
 import datetime
@@ -16,6 +17,7 @@ import urllib.parse
 
 sys.dont_write_bytecode = True  # keep the installed skill folder clean
 import dashboard  # noqa: E402
+import kube  # noqa: E402
 from rights import (as_list, best_right, bucket_read, condition_lines, full_control,  # noqa: E402
                     limited_text, matches, names_action, other_ways, right, secret_scope, statement_actions)
 
@@ -45,6 +47,7 @@ ALLOWED = {
     ("guardduty", "list-findings"): "guardduty:ListFindings",
     ("guardduty", "get-findings"): "guardduty:GetFindings",
     ("eks", "list-clusters"): "eks:ListClusters",
+    ("eks", "describe-cluster"): "eks:DescribeCluster",  # only with --kubeconfig
     ("eks", "list-nodegroups"): "eks:ListNodegroups",
     ("eks", "describe-nodegroup"): "eks:DescribeNodegroup",
     ("eks", "list-pod-identity-associations"): "eks:ListPodIdentityAssociations",
@@ -436,7 +439,7 @@ def balancer_tags(aws, service, region, argument, field, items):
     return found
 
 
-def public_entry(name, kind, region, tags, ports):
+def public_entry(name, kind, region, tags, ports, dns=""):
     """One public load balancer, named after the Kubernetes service or ingress that made it, if tagged."""
     service = tags.get("kubernetes.io/service-name") or tags.get("service.k8s.aws/stack")
     ingress = tags.get("ingress.k8s.aws/stack")
@@ -445,7 +448,7 @@ def public_entry(name, kind, region, tags, ports):
     return {"name": clean(name), "type": kind, "region": region, "ports": sorted({p for p in ports if p}),
             "service": clean(service or ingress or ""),
             "kind": "Kubernetes service" if service else "Kubernetes ingress" if ingress else "",
-            "cluster": clean(cluster), "instances": []}
+            "cluster": clean(cluster), "instances": [], "dns": dns.lower().rstrip(".")}
 
 
 def read_classic_balancers(aws, region):
@@ -456,7 +459,8 @@ def read_classic_balancers(aws, region):
     found = []
     for b in public:
         entry = public_entry(b["LoadBalancerName"], "classic", region, tags.get(b["LoadBalancerName"], {}),
-                             [l["Listener"].get("LoadBalancerPort") for l in b.get("ListenerDescriptions", [])])
+                             [l["Listener"].get("LoadBalancerPort") for l in b.get("ListenerDescriptions", [])],
+                             b.get("DNSName", ""))
         entry["instances"] = [clean(i["InstanceId"]) for i in b.get("Instances", [])]
         found.append(entry)
     return found
@@ -475,7 +479,7 @@ def read_balancers(aws, region):
         listeners = aws.call("elbv2", "describe-listeners", region, load_balancer_arn=arn) or {}
         found[arn] = public_entry(b.get("LoadBalancerName") or arn.split("/")[-2], b.get("Type", "load"),
                                   region, tags.get(arn, {}),
-                                  [l.get("Port") for l in listeners.get("Listeners", [])])
+                                  [l.get("Port") for l in listeners.get("Listeners", [])], b.get("DNSName", ""))
     groups = aws.call("elbv2", "describe-target-groups", region, limit=LIST_LIMIT) or {}
     for group in groups.get("TargetGroups", []):
         behind = set(public) & set(group.get("LoadBalancerArns", []))
@@ -505,7 +509,7 @@ def exposure(servers):
 
 
 def read_compute(aws, regions):
-    instances, pod_roles, found_clusters, entries = [], [], [], []
+    instances, pod_roles, found_clusters, entries, places = [], [], [], [], []
     for region in regions:
         answer = aws.call("ec2", "describe-instances", region, limit=LIST_LIMIT) or {}
         for reservation in answer.get("Reservations", []):
@@ -524,6 +528,7 @@ def read_compute(aws, regions):
                                    or tags.get("Name") or i["InstanceId"]),
                     "profile": role_name(i.get("IamInstanceProfile", {}).get("Arn", "")),
                     "public_ip": bool(i.get("PublicIpAddress")),
+                    "private_dns": i.get("PrivateDnsName", "").lower(),
                     "metadata_on": options.get("HttpEndpoint") != "disabled",
                     "tokens": clean(options.get("HttpTokens", "unknown")),
                     "hops": options.get("HttpPutResponseHopLimit"),
@@ -533,6 +538,7 @@ def read_compute(aws, regions):
 
         clusters = aws.call("eks", "list-clusters", region, limit=LIST_LIMIT) or {}
         found_clusters += [clean(name) for name in clusters.get("clusters", [])]
+        places += [(region, name) for name in clusters.get("clusters", [])]
         for cluster in clusters.get("clusters", []):
             found = aws.call("eks", "list-pod-identity-associations", region,
                              limit=LIST_LIMIT, cluster_name=cluster) or {}
@@ -541,7 +547,7 @@ def read_compute(aws, regions):
                                   cluster_name=cluster, association_id=item["associationId"])
                 if detail:
                     a = detail["association"]
-                    pod_roles.append({"role": role_name(a.get("roleArn")), "how": "EKS Pod Identity",
+                    pod_roles.append({"role": role_name(a.get("roleArn")), "how": "EKS Pod Identity", "region": region,
                                       "app": clean(f"{cluster}/{a.get('namespace')}/{a.get('serviceAccount')}")})
             nodegroups = aws.call("eks", "list-nodegroups", region,
                                   limit=LIST_LIMIT, cluster_name=cluster) or {}
@@ -554,7 +560,7 @@ def read_compute(aws, regions):
     for i in instances:
         i["balancers"] = sorted({e["service"] or e["name"] for e in entries if i["id"] in e["instances"]})
         i["public"] = i["public_ip"] or bool(i["balancers"])
-    return instances, pod_roles, found_clusters, entries
+    return instances, pod_roles, found_clusters, entries, places
 
 
 def long_term_key(key_id):
@@ -1060,6 +1066,81 @@ def workloads(iam, instances, pod_roles, entries, seen):
     return rows
 
 
+# ---------------------------------------------------------------- inside Kubernetes (only with --kubeconfig)
+
+def read_kubernetes(aws, kubeconfig, places):
+    """kubeconfig is (path, contexts). Each cluster's API address comes from AWS, to match the contexts."""
+    path, context_list = kubeconfig
+    eks = {}
+    for region, name in places:
+        answer = aws.call("eks", "describe-cluster", region, about=name, name=name)
+        found = (answer or {}).get("cluster") or {}
+        if found.get("endpoint"):
+            eks[kube.address(found["endpoint"])] = {
+                "cluster": name, "region": region,
+                "issuer": ((found.get("identity") or {}).get("oidc") or {}).get("issuer", "")}
+    print("Reading Kubernetes services, ingresses, pods and service accounts...", file=sys.stderr)
+    return kube.read(path, context_list, eks, aws.miss)
+
+
+def add_joined(workload_rows, joined, iam):
+    """Put what Kubernetes showed into the workload list."""
+    for found in joined["services"]:
+        for role in found["roles"]:
+            names_ = (found["app"], f"{found['cluster']}/{found['app']}")
+            row = next((w for w in workload_rows if w["app"] in names_ and w["role"] == role["role"]
+                        and w["type"].startswith("Service account")), None)
+            if not row:
+                how = "Pod Identity" if role["how"] == "EKS Pod Identity" else "IRSA"
+                row = {"app": found["app"], "type": f"Service account ({how})", "role": role["role"], "seen": "",
+                       "images": []}
+                if role["role"] in (iam or {}).get("roles", {}):
+                    row["role_last_used"] = iam["roles"][role["role"]]["last_used"]
+                workload_rows.append(row)
+            row["exposed"] = f"Behind public load balancer {found['balancer']}"
+
+
+def kubernetes_lines(found):
+    """The report.md section."""
+    lines = ["", "## Inside Kubernetes", ""]
+    if not found["read"]:
+        return lines + ["Not read. Run again with `--kubeconfig FILE` to see which pods sit behind each public "
+                        "load balancer, which role they use, and which pods can use their server's role."]
+    if not found["clusters"]:
+        return lines + ["No cluster was read. See what could not be checked."]
+    for c in found["clusters"]:
+        missed = f", but not: {', '.join(c['not_read'])}" if c["not_read"] else ""
+        lines.append(f"Read {code(c['cluster'])} ({c['region']}), {c['pods']} running or waiting pods{missed}.")
+
+    def capped(rows, line, empty):
+        more = [f"- {len(rows) - 40} more are in report.json."] if len(rows) > 40 else []
+        return [line(r) for r in rows[:40]] + more if rows else [empty]
+
+    lines += ["", "### Likely paths from the internet to a harmful role", "",
+              "The load balancer, pods and role are joined exactly. Open does not mean breakable: whether the app "
+              "can be broken into was not tested, and firewall and network rules were not read.", ""]
+    def path_line(p):
+        more = len(p["through"]) - 3
+        through = ", ".join(map(code, p["through"][:3])) + (f" and {more} more" if more > 0 else "")
+        return (f"- {code(p['balancer'])}, {through}, then {p['pods']} pod(s) of {code(p['app'])} in "
+                f"{code(p['cluster'])}, role {code(p['role'])} ({p['how']}): {p['harm']}")
+
+    lines += capped(found["paths"], path_line,
+        "None was found in what was read.")
+    lines += ["", "### Pods that can use their server's (node's) role", ""]
+    lines += capped(found["node_role_pods"], lambda p: (
+        f"- {p['pods']} pod(s) of {code(p['app'])} in {code(p['cluster'])}: role {code(p['role'])}, "
+        f"{p['why']}{': ' + p['harm'] if p['harm'] else ''}"), "None was seen in what was read.")
+    gaps = [f"- {code(u['app'])} in {code(u['cluster'])} names the role {code(u['role'])}, but {u['why']}."
+            for u in found["unconfirmed"][:20]]
+    if found["unmatched"]:
+        gaps.append(f"- Load balancers that could not be followed to any pod in what was read: "
+                    f"{names(found['unmatched'])}.")
+    gaps += [f"- {code(c)}: {n} node name(s) did not match a server, so their role is not known."
+             for c, n in found["unmatched_nodes"].items()]
+    return lines + (["", "### Not joined", "", *gaps] if gaps else [])
+
+
 # ---------------------------------------------------------------- people
 
 def admin_people(iam):
@@ -1336,6 +1417,19 @@ FIXED_LIMITS = [
     "Server start-up scripts, function settings, secret values and file contents. These are never read.",
 ]
 
+# With Kubernetes read, these replace the two limits about it.
+KUBE_LIMITS = [
+    "Network policies, service mesh rules and other gateway objects inside Kubernetes. Only services, ingresses, "
+    "pods and service accounts were read.",
+    "Whether an app behind a load balancer can actually be broken into.",
+]
+
+
+def limits(data):
+    if not data["kubernetes"].get("clusters"):
+        return FIXED_LIMITS
+    return [x for x in FIXED_LIMITS if "Kubernetes" not in x and not x.startswith("Which pods")] + KUBE_LIMITS
+
 
 def summarise(events, targets_for=None, limit=12):
     """'`Name` x3 (`target`)' for each event name, the telling ones first."""
@@ -1499,8 +1593,11 @@ def render(data):
     if not direct and not data["public_services"]:
         lines.append("No public load balancer or public IP was seen in the regions that could be read.")
     else:
-        lines += ["", "Which pods (running apps) sit behind a service is not known without Kubernetes access. "
-                  "Firewall rules were not checked."]
+        pods = ("are under Inside Kubernetes" if data["kubernetes"].get("clusters")
+                else "is not known without Kubernetes access")
+        lines += ["", f"Which pods (running apps) sit behind a service {pods}. Firewall rules were not checked."]
+
+    lines += kubernetes_lines(data["kubernetes"])
 
     seen = data["seen"]
     lines += ["", "## Seen in CloudTrail", "",
@@ -1568,17 +1665,17 @@ def render(data):
         grouped.setdefault((item["what"], item["why"]), []).append(item["region"])
     lines += [f"- {what} ({', '.join(sorted(set(regions)))}): {clean(why, 300)}"
               for (what, why), regions in grouped.items()]
-    lines += [f"- {limit}" for limit in FIXED_LIMITS]
+    lines += [f"- {limit}" for limit in limits(data)]
     lines += ["", "---", "", "Want help with the roles? Facets offers a [free assessment]"
               f"({ASSESSMENT}): one AWS account, read-only, up to ten servers or databases and their roles. "
               "It shows which have too much access.", ""]
     return "\n".join(lines)
 
 
-def scan(aws, who, regions, iam, bucket):
+def scan(aws, who, regions, iam, bucket, kubeconfig=None):
     now = datetime.datetime.now(datetime.timezone.utc)
     print("Reading servers, load balancers and EKS...", file=sys.stderr)
-    instances, pod_roles, clusters, entries = read_compute(aws, regions)
+    instances, pod_roles, clusters, entries, places = read_compute(aws, regions)
     print("Reading GuardDuty and CloudTrail (a few minutes on many regions)...", file=sys.stderr)
     data = {
         "account": who["Account"], "identity": clean(who["Arn"], 200),
@@ -1598,8 +1695,19 @@ def scan(aws, who, regions, iam, bucket):
     data["scope"] = [f"Only account {who['Account']} was checked.", sentence,
                      *compute_found(aws, instances, clusters)]
     data["public_services"] = entries
+    data["kubernetes"] = {"read": False}
+    if kubeconfig:
+        found = read_kubernetes(aws, kubeconfig, places)
+        rows = dashboard.role_rows(data)
+        data["kubernetes"] = kube.join(found, entries, instances, pod_roles, iam, who["Account"], rows, clean)
+    # Addresses were only needed to join.
+    for item in entries + instances:
+        item.pop("dns", None)
+        item.pop("private_dns", None)
     data["seen"] = read_seen(aws, regions, who["Account"], instances, now)
     data["workloads"] = workloads(iam, instances, pod_roles, entries, data["seen"])
+    if kubeconfig:
+        add_joined(data["workloads"], data["kubernetes"], iam)
     data["admin_users"], data["limited_admin_users"] = admin_people(iam)
     data["state_bucket"] = read_state_bucket(aws, bucket, iam, data["roles"] or [])
     data["signs"] = break_in_signs(data)
@@ -1607,7 +1715,7 @@ def scan(aws, who, regions, iam, bucket):
     data["top"] = [{"title": t, "why": why, "step": step, "count": n, "tab": tab, "filter": only}
                    for _, t, why, step, n, tab, only in top_five(data)]
     data["not_checked"] = aws.not_checked + [{"what": "limit", "region": "all", "why": x}
-                                             for x in FIXED_LIMITS]
+                                             for x in limits(data)]
     report = render(dict(data, not_checked=aws.not_checked))
     return data, report
 
@@ -1624,6 +1732,8 @@ def main(argv=None):
     parser.add_argument("--regions", help="comma-separated regions (default: all enabled)")
     parser.add_argument("--state-bucket", help="name of the S3 bucket that holds Terraform state")
     parser.add_argument("--out", default="blast-radius-report", help="folder for report.html, report.md and report.json")
+    parser.add_argument("--kubeconfig", help="a separate kubeconfig file; also read services, ingresses, pods and "
+                        "service accounts of this account's EKS clusters in it")
     parser.add_argument("--preflight", action="store_true", help="only show account, identity and regions")
     parser.add_argument("--confirm-account", help="account ID you have checked, to scan without a prompt")
     args = parser.parse_args(argv)
@@ -1633,6 +1743,15 @@ def main(argv=None):
             parser.error(f"not a region name: {region}")
     if args.state_bucket and not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", args.state_bucket):
         parser.error("--state-bucket takes a bucket name only, without s3:// or a path")
+
+    kubeconfig = None
+    if args.kubeconfig:
+        if os.path.realpath(args.kubeconfig) == os.path.realpath(os.path.expanduser("~/.kube/config")):
+            parser.error("--kubeconfig takes a separate file, not ~/.kube/config, so only the clusters you mean are read")
+        if not os.path.isfile(args.kubeconfig):
+            parser.error(f"no such kubeconfig file: {args.kubeconfig}")
+        if not args.preflight:
+            kubeconfig = (args.kubeconfig, kube.contexts(args.kubeconfig))
 
     aws = Aws(args.profile)
     who, regions = preflight(aws, wanted)
@@ -1649,7 +1768,7 @@ def main(argv=None):
 
     iam = read_iam(aws)
     show_write_ability(write_ability(who["Arn"], iam))
-    data, report = scan(aws, who, regions, iam, args.state_bucket)
+    data, report = scan(aws, who, regions, iam, args.state_bucket, kubeconfig)
     os.makedirs(args.out, exist_ok=True)
     write(os.path.join(args.out, "report.md"), report)
     write(os.path.join(args.out, "report.json"), json.dumps(data, indent=2))

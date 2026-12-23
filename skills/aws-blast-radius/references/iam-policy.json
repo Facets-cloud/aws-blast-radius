@@ -13,6 +13,7 @@
         "eks:DescribeNodegroup",
         "eks:DescribePodIdentityAssociation",
         "eks:ListClusters",
+        "eks:DescribeCluster",
         "eks:ListNodegroups",
         "eks:ListPodIdentityAssociations",
         "elasticloadbalancing:DescribeListeners",

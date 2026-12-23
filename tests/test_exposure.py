@@ -8,7 +8,7 @@ from test_workloads import account, trail
 import dashboard
 
 ACCOUNT = "111122223333"
-LINE = "AWS does not show whether these services reach these apps."
+LINE = "AWS does not show if one reaches the other."
 
 
 def used(tmp_path):
@@ -28,17 +28,12 @@ def exposed(report):
     return {a["id"]: a for a in dashboard.page_data(report, "guide")["actions"]}["exposed"]
 
 
-def test_the_exposure_action_leads_with_services_then_apps_then_servers(tmp_path):
+def test_the_exposure_action_is_three_short_lines(tmp_path):
     r = run(tmp_path, used(tmp_path))
     assert r.returncode == 0, r.stderr
     found = exposed(r.json)
-    assert found["why"].startswith("2 Kubernetes services and ingresses are open to the internet")
-    assert "shop/web (port 443)" in found["why"] and "shop/checkout (port 8443)" in found["why"]
-    apps, servers, line = found["more"]
-    assert "1 app has a role that can do harm" in apps and "pay/worker (hand roles to services" in apps
-    assert "seen using the role 2026-12-20" in apps
-    assert "1 server outside Kubernetes has a harmful role, 1 of them open to the internet" in servers
-    assert line == LINE
+    assert [found["why"], *found["more"]] == ["2 open services and ingresses", "1 app with harmful access: worker.", LINE]
+    # The detail is in the list behind "See them".
     assert found["count"] == len(found["rows"]) == 4  # 2 services, 1 app, 1 server
     top = section(r.md, "Five things to fix first")
     assert "pay/worker" in top and LINE in top
@@ -51,15 +46,9 @@ def test_the_role_last_use_comes_from_the_iam_read_and_is_never_guessed(tmp_path
     app = next(w for w in r.json["workloads"] if w["app"] == "pay/worker")
     assert app["role_last_used"] == worker["last_used"]
     assert not [c for c in r.calls if c[1] in ("get-role", "generate-service-last-accessed-details")]
-    # Not seen in CloudTrail: the role's own last use is given, and called the role's.
-    app["seen"] = ""
-    assert "role last used 2026-12-01" in exposed(r.json)["more"][0]
-    # One app name with two harmful roles is one app, and the count of rows is explained.
+    # One app name with two harmful roles is one app.
     two = {**r.json, "workloads": r.json["workloads"] + [{**app, "role": "legacy-web"}]}
-    assert "1 app has a role that can do harm (2 app and role pairs)" in exposed(two)["more"][0]
-    # A report from an older scan has neither.
-    del app["role_last_used"]
-    assert "last used" not in exposed(r.json)["more"][0]
+    assert exposed(two)["more"][0] == "1 app with harmful access: worker."
 
 
 @browser

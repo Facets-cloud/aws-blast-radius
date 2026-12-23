@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-AuSsVBzbx33Sgu7jSOjuEcNSkYuT0yf7Q5wDs+Wdwf0='; script-src 'sha256-t2JdnrCLJZM8QNXQ7IBcuen6gkHAcLr6WAv2VSyPgK0='; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-AuSsVBzbx33Sgu7jSOjuEcNSkYuT0yf7Q5wDs+Wdwf0='; script-src 'sha256-pdepWdsjIJwv62S/3gPHooYX4k8IL+k3j1/QVYS8adY='; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>AWS blast radius check (private)</title>
@@ -130,7 +130,7 @@ details > summary { cursor: pointer; color: var(--accent); }
 </head>
 <body>
 <div id="app"><noscript>This page needs JavaScript. Read report.md instead.</noscript></div>
-<script type="application/json" id="data">{"account": "111122223333", "identity": "arn:aws:sts::111122223333:assumed-role/security-audit/priya", "time": "2026-12-22 12:00 UTC", "regions": ["eu-west-1", "us-east-1"], "guide": "https://facets.cloud/blog/reduce-aws-blast-radius", "scope": ["Only account 111122223333 was checked.", "AWS listed no other account in your organisation.", "No EKS clusters were found in the regions checked."], "others": [], "gaps": [], "breakin": {"state": "none", "text": "No sign of a break-in was seen. One can happen without a sign.", "how": []}, "actions": [], "signs": [], "identities": [], "kinds": [{"key": "admin", "label": "Full control"}, {"key": "web", "label": "Open web sign-in"}, {"key": "outside", "label": "Used from outside the account"}, {"key": "passrole", "label": "Hand roles to services"}, {"key": "files", "label": "Read any stored file"}, {"key": "secrets", "label": "Read secrets"}, {"key": "secret_named", "label": "Read named secrets only"}, {"key": "backups", "label": "Copy or restore backups"}, {"key": "except", "label": "Everything except a list"}, {"key": "wildcard", "label": "Everything in some services"}, {"key": "shared", "label": "Shared by apps"}, {"key": "any_resource", "label": "Change any item of some kinds"}], "roles": [], "roles_read": "all", "people": [], "keys": [], "guardduty": [{"region": "eu-west-1", "status": "on", "findings": []}, {"region": "us-east-1", "status": "on", "findings": []}], "trails": [{"name": "org-trail", "logging": true}], "changes": [], "state": {"status": "checked", "bucket": "acme-terraform-state", "roles": [{"role": "terraform-pipeline", "app": false, "conditional": false, "limited": []}], "users": [], "limited_users": [], "bucket_policy": []}, "servers": [{"id": "i-0aaa", "region": "us-east-1", "name": "orders-api", "cluster": "", "group": "orders-api", "profile": "orders-api", "public_ip": false, "metadata_on": true, "tokens": "required", "hops": 1, "balancers": [], "public": false, "role": "orders-api", "images": []}], "open": [], "workloads": [{"app": "orders-api", "type": "EC2 servers", "role": "orders-api", "exposed": "No public IP or public load balancer seen", "seen": "", "images": [], "role_last_used": {}}], "seen_days": 7, "seen_window": ["Role use: the full 7 days.", "Image pulls: the full 7 days."], "missed": [], "switched_off": ["ap-east-1"], "limits": ["What each role can really do in full. A Deny rule (a rule that blocks) with no condition, on everything, was counted. Other blocks, conditions and permissions boundaries (a set upper limit) are marked as a possible limit. Organisation-wide rules and most rules set on the items themselves were not read.", "Who can read each secret, one by one.", "What each role has actually used. Step 2 of the guide shows how to check.", "Anything older than 90 days in the activity log. A new account may also look quiet.", "File reads in storage (S3), and searches for reading secrets, taking a role or starting servers.", "Threat alarms that were archived, or that happened while GuardDuty was off.", "Lambda and ECS (other ways AWS runs code). Only servers with a public IP or behind a public load balancer count as open to the internet. Firewall rules and API gateways were not checked.", "Which pods (running apps) sit behind a load balancer or service.", "Anything inside Kubernetes, apart from which app uses which AWS role.", "Which users, roles and keys are unused.", "Server start-up scripts, function settings, secret values and file contents. These are never read."]}</script>
+<script type="application/json" id="data">{"account": "111122223333", "identity": "arn:aws:sts::111122223333:assumed-role/security-audit/priya", "time": "2026-12-22 12:00 UTC", "regions": ["eu-west-1", "us-east-1"], "guide": "https://facets.cloud/blog/reduce-aws-blast-radius", "scope": ["Only account 111122223333 was checked.", "AWS listed no other account in your organisation.", "No EKS clusters were found in the regions checked."], "others": [], "gaps": [], "breakin": {"state": "none", "text": "No sign of a break-in was seen. One can happen without a sign.", "how": []}, "actions": [], "signs": [], "identities": [], "kinds": [{"key": "admin", "label": "Full control"}, {"key": "web", "label": "Open web sign-in"}, {"key": "outside", "label": "Used from outside the account"}, {"key": "passrole", "label": "Hand roles to services"}, {"key": "files", "label": "Read any stored file"}, {"key": "secrets", "label": "Read secrets"}, {"key": "secret_named", "label": "Read named secrets only"}, {"key": "backups", "label": "Copy or restore backups"}, {"key": "except", "label": "Everything except a list"}, {"key": "wildcard", "label": "Everything in some services"}, {"key": "shared", "label": "Shared by apps"}, {"key": "any_resource", "label": "Change any item of some kinds"}], "roles": [], "roles_read": "all", "people": [], "keys": [], "guardduty": [{"region": "eu-west-1", "status": "on", "findings": []}, {"region": "us-east-1", "status": "on", "findings": []}], "trails": [{"name": "org-trail", "logging": true}], "changes": [], "state": {"status": "checked", "bucket": "acme-terraform-state", "roles": [{"role": "terraform-pipeline", "app": false, "conditional": false, "limited": []}], "users": [], "limited_users": [], "bucket_policy": []}, "servers": [{"id": "i-0aaa", "region": "us-east-1", "name": "orders-api", "cluster": "", "group": "orders-api", "profile": "orders-api", "public_ip": false, "metadata_on": true, "tokens": "required", "hops": 1, "balancers": [], "public": false, "role": "orders-api", "images": []}], "open": [], "workloads": [{"app": "orders-api", "type": "EC2 servers", "role": "orders-api", "exposed": "No public IP or public load balancer seen", "seen": "", "images": [], "role_last_used": {}}], "kubernetes": {"read": false}, "seen_days": 7, "seen_window": ["Role use: the full 7 days.", "Image pulls: the full 7 days."], "missed": [], "switched_off": ["ap-east-1"], "limits": ["What each role can really do in full. A Deny rule (a rule that blocks) with no condition, on everything, was counted. Other blocks, conditions and permissions boundaries (a set upper limit) are marked as a possible limit. Organisation-wide rules and most rules set on the items themselves were not read.", "Who can read each secret, one by one.", "What each role has actually used. Step 2 of the guide shows how to check.", "Anything older than 90 days in the activity log. A new account may also look quiet.", "File reads in storage (S3), and searches for reading secrets, taking a role or starting servers.", "Threat alarms that were archived, or that happened while GuardDuty was off.", "Lambda and ECS (other ways AWS runs code). Only servers with a public IP or behind a public load balancer count as open to the internet. Firewall rules and API gateways were not checked.", "Which pods (running apps) sit behind a load balancer or service.", "Anything inside Kubernetes, apart from which app uses which AWS role.", "Which users, roles and keys are unused.", "Server start-up scripts, function settings, secret values and file contents. These are never read."]}</script>
 <script>"use strict";
 // Everything from the AWS account is written with textContent (through el), never as HTML.
 const D = JSON.parse(document.getElementById("data").textContent);
@@ -423,6 +423,41 @@ const appTable = (rows, mark) => {
   });
 };
 
+// Only filled when the scan was given a kubeconfig.
+const pathTable = mark => table({
+  rows: () => D.kubernetes.paths,
+  search: p => [p.balancer, p.app, p.cluster, p.role, p.how, p.harm, ...p.through].join(" "),
+  empty: "No likely path to a harmful role was found in what was read.",
+  rowClass: () => mark,
+  detail: p => el("div", null, el("h3", null, "How it is reached"), list(p.through), roleBehind(p.role)),
+  widths: [20, 22, 8, 22, 14, 14],
+  columns: [
+    column("Public load balancer", p => p.balancer),
+    column("App (namespace/service account)", p => p.app),
+    column("Pods", p => p.pods, p => p.pods),
+    column("Role", p => p.role),
+    column("Role given by", p => p.how),
+    column("What it can do", p => p.harm),
+  ],
+});
+
+const nodeTable = mark => table({
+  rows: () => D.kubernetes.node_role_pods,
+  search: p => [p.app, p.cluster, p.role, p.why, p.harm].join(" "),
+  empty: "No pod that can use its server's role was seen.",
+  rowClass: () => mark,
+  detail: p => roleBehind(p.role),
+  widths: [24, 16, 8, 20, 18, 14],
+  columns: [
+    column("App (namespace/service account)", p => p.app),
+    column("Cluster", p => p.cluster),
+    column("Pods", p => p.pods, p => p.pods),
+    column("Server's role", p => p.role),
+    column("Why it can", p => p.why),
+    column("Harm", p => p.harm || "none flagged"),
+  ],
+});
+
 const peopleTable = mark => table({
   rows: () => D.people,
   search: p => p.user + " " + p.groups.join(" "),
@@ -459,6 +494,7 @@ function actionList(a) {
   if (a.kind === "exposure") {
     const open = openRows(), servers = D.servers.filter(i => a.servers.includes(i.id));
     return el("div", null,
+      D.kubernetes.paths?.length ? [el("h3", null, "Likely paths from the internet"), pathTable("listed")] : null,
       a.open.length ? [el("h3", null, "Open to the internet"), openTable(a.open.map(n => open[n]), "listed")] : null,
       a.apps.length ? [el("h3", null, "Apps with harmful access"), appTable(a.apps.map(n => D.workloads[n]), "listed")] : null,
       servers.length ? [el("h3", null, "Servers with harmful roles"), serverTable(servers, "listed")] : null);
@@ -499,8 +535,15 @@ function reachViews() {
   const kept = D.workloads.some(w => w.role_last_used) || D.roles.some(r => r.last_used);
   return [
     ["open", "Open to the internet", () => el("div", null,
-      soft("AWS does not show which pods (running apps) sit behind a service. Firewall rules, Lambda and ECS were not checked."),
+      soft(D.kubernetes.clusters?.length
+        ? "Pods behind these are under Likely paths. Firewall rules, Lambda and ECS were not checked."
+        : "AWS does not show which pods (running apps) sit behind a service. Scan with --kubeconfig to see them. "
+          + "Firewall rules, Lambda and ECS were not checked."),
       openTable(openRows(), "open-row"))],
+    D.kubernetes.read ? ["paths", "Likely paths", () => el("div", null,
+      soft("From a public load balancer to pods, their service account and a harmful role. Open does not mean breakable."),
+      pathTable("path-row"))] : null,
+    D.kubernetes.read ? ["noderole", "Pods using the server's role", () => nodeTable("node-row")] : null,
     ["apps", "Apps and their access", () => el("div", null,
       soft(kept ? "\"Role last used\" is the last use of the role by anyone, not by this app. AWS keeps up to 400 days."
         : "This report is from a scan that did not keep when roles were last used."),
@@ -513,7 +556,7 @@ function reachViews() {
         : soft("No running EC2 server was seen in the regions that could be read."),
       idle.length ? [el("h3", null, "EKS node groups with no running server"),
         list(idle.map(w => w.app + ": role " + w.role))] : null)],
-  ];
+  ].filter(Boolean);
 }
 
 // ------------------------------------------------------------- activity

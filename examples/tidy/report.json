@@ -53,6 +53,9 @@
     "No EKS clusters were found in the regions checked."
   ],
   "public_services": [],
+  "kubernetes": {
+    "read": false
+  },
   "seen": {
     "days": 7,
     "window": [

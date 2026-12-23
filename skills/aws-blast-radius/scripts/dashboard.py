@@ -255,22 +255,6 @@ def harm_rank(role):
                for part in ("can", "limited") if key in role[part])
 
 
-def service_words(service):
-    ports = ", ".join(map(str, service["ports"]))
-    number = f"port{'s' if len(service['ports']) > 1 else ''} {ports}" if ports else "port not read"
-    return f"`{service['service'] or service['name']}` ({number})"
-
-
-def app_words(app, role):
-    """What the app's role can do, and the last time it was seen. The role's own last use is not the app's."""
-    said = [harm_words(role)]
-    if app.get("seen", "").startswith("Took this role"):
-        said.append(f"seen using the role {app['seen'][-10:]}")
-    elif app.get("role_last_used"):
-        said.append(f"role last used {app['role_last_used']['date']}")
-    return f"`{app['app']}` ({', '.join(said)})"
-
-
 def few(words, total, shown):
     """'a, b and 3 more'."""
     rest = total - shown
@@ -292,41 +276,41 @@ def exposed_action(data, roles):
     nodes = [i for i in instances if i.get("role") in harm and i.get("cluster") and i.get("public")]
     plain_servers.sort(key=lambda i: not i.get("public"))
     servers = plain_servers + nodes
-    if not (services and apps) and not any(i.get("public") for i in servers):
+    inside = data.get("kubernetes", {})
+    paths = inside.get("paths", [])
+    if not (services and apps) and not any(i.get("public") for i in servers) and not paths:
         return None
 
+    # Three short lines. Ports, roles and last use are in the list behind "See them".
     open_count = len(services)
-    why = (f"{count_of(open_count, 'Kubernetes service or ingress', 'Kubernetes services and ingresses')} "
-           f"{'is' if open_count == 1 else 'are'} open to the internet, such as "
-           f"{few([service_words(open_[n]) for n in services[:2]], open_count, 2)}"
-           if services else "No Kubernetes service or ingress open to the internet was seen")
+    why = (count_of(open_count, "open service or ingress", "open services and ingresses") if services
+           else "No open Kubernetes service or ingress seen")
+    named = list(dict.fromkeys(workloads[n]["app"] for n in apps))
     more = []
-    named = {}
-    for n in apps:
-        named.setdefault(workloads[n]["app"], app_words(workloads[n], by_name[workloads[n]["role"]]))
     if named:
-        pairs = f" ({len(apps)} app and role pairs)" if len(apps) > len(named) else ""
-        more.append(f"{count_of(len(named), 'app')} {'has a role that' if len(named) == 1 else 'have roles that'} "
-                    f"can do harm{pairs}, such as {few(list(named.values()), len(named), 2)}.")
+        short = list(dict.fromkeys(name.rsplit("/", 1)[-1] for name in named))
+        more.append(f"{count_of(len(named), 'app')} with harmful access: {few(short, len(named), 2)}.")
+    elif servers:
+        more.append(f"{count_of(len(servers), 'server')} with a harmful role, "
+                    f"{sum(bool(i.get('public')) for i in servers)} of them open.")
+    else:
+        more.append("No app with harmful access seen.")
+    if paths:
+        more.append(f"Likely path to harm for {count_of(len({p['app'] for p in paths}), 'app')}. "
+                    "Open does not mean breakable.")
+    elif inside.get("clusters") and not any(c["not_read"] for c in inside["clusters"]):
+        more.append("No likely path to harm found in the clusters read.")
     elif services:
-        more.append("No app with a role that can do harm was seen.")
-    if plain_servers:
-        opened = sum(bool(i.get("public")) for i in plain_servers)
-        more.append(f"{count_of(len(plain_servers), 'server')} outside Kubernetes "
-                    f"{'has a harmful role' if len(plain_servers) == 1 else 'have harmful roles'}, "
-                    f"{opened} of them open to the internet.")
-    if nodes:
-        more.append(f"{count_of(len(nodes), 'EKS node')} open to the internet "
-                    f"{'has a harmful role' if len(nodes) == 1 else 'have harmful roles'}.")
-    if services:
-        more.append("AWS does not show whether these services reach these apps.")
+        more.append("AWS does not show if one reaches the other.")
     found = action(
         "exposed", "Protect what is open to the internet", why,
-        "Someone breaks into an app that is open to the internet and uses its role. Firewall rules were not checked.",
-        [*(f"open:{n}" for n in services), *(f"app:{n}" for n in apps), *(i["id"] for i in servers)], "exposure",
+        "Someone breaks into an open app and uses its role.",
+        [*(f"path:{n}" for n in range(len(paths))), *(f"open:{n}" for n in services), *(f"app:{n}" for n in apps),
+         *(i["id"] for i in servers)], "exposure",
         ["Close what need not be open.",
          "Cut what each app's and server's role can do.",
-         "Ask your Kubernetes team which app each open service reaches.",
+         "Check each likely path: can that app be broken into, and does it need that role?" if paths
+         else "Ask your Kubernetes team which app each open service reaches.",
          "Make a server's role keys harder to steal. Test one server first: aws ec2 modify-instance-metadata-options "
          "--instance-id ID --http-tokens required --http-put-response-hop-limit 1"])
     listed_names = [*(open_[n]["service"] or open_[n]["name"] for n in services), *named,
@@ -557,6 +541,7 @@ def page_data(data, guide):
                     for i in data.get("instances", [])],
         "open": data.get("public_services", []),
         "workloads": data.get("workloads", []),
+        "kubernetes": data.get("kubernetes", {"read": False}),
         "seen_days": data.get("seen", {}).get("days"),
         "seen_window": data.get("seen", {}).get("window", []),
         "missed": [page_words(m) for m in missed if m["what"] != "whole region" and not script_error(m)],

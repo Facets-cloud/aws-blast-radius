@@ -388,6 +388,7 @@
     {
       "role": "image-resizer",
       "how": "EKS Pod Identity",
+      "region": "us-east-1",
       "app": "shop/shop/cart"
     },
     {
@@ -405,6 +406,9 @@
     "AWS listed no other account in your organisation."
   ],
   "public_services": [],
+  "kubernetes": {
+    "read": false
+  },
   "seen": {
     "days": 7,
     "window": [
@@ -504,7 +508,7 @@
     },
     {
       "title": "Protect what is open to the internet: `shop/shop/cart`, `billing/worker`, `image-resizer`, `report-job`",
-      "why": "No Kubernetes service or ingress open to the internet was seen. 2 apps have roles that can do harm, such as `shop/shop/cart` (hand roles to services), `billing/worker` (everything in some services). 2 servers outside Kubernetes have harmful roles, 1 of them open to the internet. Attack: Someone breaks into an app that is open to the internet and uses its role. Firewall rules were not checked.",
+      "why": "No open Kubernetes service or ingress seen. 2 apps with harmful access: cart, worker. Attack: Someone breaks into an open app and uses its role.",
       "step": "Step 2, then Step 4",
       "count": 4,
       "tab": "exposed",

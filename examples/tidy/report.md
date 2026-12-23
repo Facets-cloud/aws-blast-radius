@@ -46,6 +46,10 @@ No active key older than 90 days was seen.
 
 No public load balancer or public IP was seen in the regions that could be read.
 
+## Inside Kubernetes
+
+Not read. Run again with `--kubeconfig FILE` to see which pods sit behind each public load balancer, which role they use, and which pods can use their server's role.
+
 ## Seen in CloudTrail
 
 Which apps used which role, and which app images servers downloaded, in the last 7 days (at most 500 of each per region). Not seen does not mean unused.

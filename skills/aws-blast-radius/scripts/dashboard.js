@@ -290,6 +290,41 @@ const appTable = (rows, mark) => {
   });
 };
 
+// Only filled when the scan was given a kubeconfig.
+const pathTable = mark => table({
+  rows: () => D.kubernetes.paths,
+  search: p => [p.balancer, p.app, p.cluster, p.role, p.how, p.harm, ...p.through].join(" "),
+  empty: "No likely path to a harmful role was found in what was read.",
+  rowClass: () => mark,
+  detail: p => el("div", null, el("h3", null, "How it is reached"), list(p.through), roleBehind(p.role)),
+  widths: [20, 22, 8, 22, 14, 14],
+  columns: [
+    column("Public load balancer", p => p.balancer),
+    column("App (namespace/service account)", p => p.app),
+    column("Pods", p => p.pods, p => p.pods),
+    column("Role", p => p.role),
+    column("Role given by", p => p.how),
+    column("What it can do", p => p.harm),
+  ],
+});
+
+const nodeTable = mark => table({
+  rows: () => D.kubernetes.node_role_pods,
+  search: p => [p.app, p.cluster, p.role, p.why, p.harm].join(" "),
+  empty: "No pod that can use its server's role was seen.",
+  rowClass: () => mark,
+  detail: p => roleBehind(p.role),
+  widths: [24, 16, 8, 20, 18, 14],
+  columns: [
+    column("App (namespace/service account)", p => p.app),
+    column("Cluster", p => p.cluster),
+    column("Pods", p => p.pods, p => p.pods),
+    column("Server's role", p => p.role),
+    column("Why it can", p => p.why),
+    column("Harm", p => p.harm || "none flagged"),
+  ],
+});
+
 const peopleTable = mark => table({
   rows: () => D.people,
   search: p => p.user + " " + p.groups.join(" "),
@@ -326,6 +361,7 @@ function actionList(a) {
   if (a.kind === "exposure") {
     const open = openRows(), servers = D.servers.filter(i => a.servers.includes(i.id));
     return el("div", null,
+      D.kubernetes.paths?.length ? [el("h3", null, "Likely paths from the internet"), pathTable("listed")] : null,
       a.open.length ? [el("h3", null, "Open to the internet"), openTable(a.open.map(n => open[n]), "listed")] : null,
       a.apps.length ? [el("h3", null, "Apps with harmful access"), appTable(a.apps.map(n => D.workloads[n]), "listed")] : null,
       servers.length ? [el("h3", null, "Servers with harmful roles"), serverTable(servers, "listed")] : null);
@@ -366,8 +402,15 @@ function reachViews() {
   const kept = D.workloads.some(w => w.role_last_used) || D.roles.some(r => r.last_used);
   return [
     ["open", "Open to the internet", () => el("div", null,
-      soft("AWS does not show which pods (running apps) sit behind a service. Firewall rules, Lambda and ECS were not checked."),
+      soft(D.kubernetes.clusters?.length
+        ? "Pods behind these are under Likely paths. Firewall rules, Lambda and ECS were not checked."
+        : "AWS does not show which pods (running apps) sit behind a service. Scan with --kubeconfig to see them. "
+          + "Firewall rules, Lambda and ECS were not checked."),
       openTable(openRows(), "open-row"))],
+    D.kubernetes.read ? ["paths", "Likely paths", () => el("div", null,
+      soft("From a public load balancer to pods, their service account and a harmful role. Open does not mean breakable."),
+      pathTable("path-row"))] : null,
+    D.kubernetes.read ? ["noderole", "Pods using the server's role", () => nodeTable("node-row")] : null,
     ["apps", "Apps and their access", () => el("div", null,
       soft(kept ? "\"Role last used\" is the last use of the role by anyone, not by this app. AWS keeps up to 400 days."
         : "This report is from a scan that did not keep when roles were last used."),
@@ -380,7 +423,7 @@ function reachViews() {
         : soft("No running EC2 server was seen in the regions that could be read."),
       idle.length ? [el("h3", null, "EKS node groups with no running server"),
         list(idle.map(w => w.app + ": role " + w.role))] : null)],
-  ];
+  ].filter(Boolean);
 }
 
 // ------------------------------------------------------------- activity

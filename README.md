@@ -21,6 +21,25 @@ People and roles that can take full control of the account come first. That mean
 4. Which roles can read your Terraform state bucket, if you name it.
 5. What to fix first. Something is suggested only when this account's own data makes it matter, with what was seen and the attack it assumes. For example, threat alarms are suggested only for regions where servers run or where calls were already refused. `report.md` names up to five; the dashboard lists them all, with the rows behind each and how to fix it.
 
+### Optional: look inside Kubernetes
+
+Without this, the report cannot say which pods (running apps) sit behind a public load balancer. If you give it a kubeconfig file, it also reports:
+
+- public load balancer, then pods, then their service account, then its AWS role (through IAM roles for service accounts or EKS Pod Identity)
+- likely paths from the internet to a role that can do harm. Open does not mean breakable
+- pods that can use their server's (node's) role, because of host network, the hop limit or the old metadata version
+
+Make a separate file for this. Your own `~/.kube/config` is refused and nothing is written to it:
+
+```bash
+aws eks update-kubeconfig --name CLUSTER --region REGION --profile NAME --kubeconfig ./scan-kubeconfig
+python3 skills/aws-blast-radius/scripts/scan.py --profile NAME --kubeconfig ./scan-kubeconfig
+```
+
+It needs `kubectl`, and an identity the cluster lets list these four things. The only reads are `kubectl get` of `services`, `ingresses`, `pods` and `serviceaccounts`, in all namespaces. It never reads secrets or config maps. The answers can contain environment values and annotations; the script keeps only names, pod labels, service selectors, load balancer addresses, node names, the host network setting and the role named on a service account, and saves no environment values. It only reads a cluster whose API address matches an EKS cluster of the scanned account. It grants no access and changes nothing.
+
+Joins are exact: a load balancer is matched by the address Kubernetes reports on a service or ingress, a server by the pod's node name. Nothing is matched by look-alike names.
+
 It checks one account. At the top it says if no EC2 servers or EKS clusters were found, and names the other accounts in your AWS organisation that were not checked, if your identity may list them.
 
 The report says "this may be a break-in" at the top for a high severity GuardDuty finding, for logging or GuardDuty being turned off, or for one identity being refused AI model calls in three or more regions. Each can have an innocent reason, and a break-in can happen without any of them. The dashboard shows this in red, or as one quiet line when every access key behind the signs is inactive or deleted.
@@ -76,7 +95,7 @@ Then ask: "Check my AWS account for blast radius risks."
 
 ## Use a read-only role
 
-[`iam-policy.json`](skills/aws-blast-radius/references/iam-policy.json) is read-only, and it lists exactly the calls the script makes. The one other call, `sts get-caller-identity`, needs no permission. The script refuses to make any call that is not on its own list. Replace `YOUR-STATE-BUCKET`, or remove that statement if you have no state bucket. Then create a role with it. `trust.json` says who may use the role; write it for your own sign-in setup.
+[`iam-policy.json`](skills/aws-blast-radius/references/iam-policy.json) is read-only, and it lists exactly the calls the script makes. The one other call, `sts get-caller-identity`, needs no permission. The script refuses to make any call that is not on its own list. `eks:DescribeCluster` is used only with `--kubeconfig`. Replace `YOUR-STATE-BUCKET`, or remove that statement if you have no state bucket. Then create a role with it. `trust.json` says who may use the role; write it for your own sign-in setup.
 
 ```bash
 aws iam create-role --role-name blast-radius-check --assume-role-policy-document file://trust.json
@@ -90,7 +109,7 @@ aws iam put-role-policy --role-name blast-radius-check --policy-name blast-radiu
 - It does not work out full effective access. A Deny rule with no condition on every resource removes a right. Other Deny rules, conditions and permissions boundaries are only marked as a possible limit. Service control policies are not read, and AWS's policy simulator is not used.
 - It does not say who can read each secret, does not read Lambda or ECS, and does not look for unused users, roles or keys.
 - CloudTrail Event history covers 90 days and does not include data events such as S3 file reads.
-- It does not check who can reach a server through firewall rules, or look inside Kubernetes.
+- It does not check who can reach a server through firewall rules. It looks inside Kubernetes only with `--kubeconfig`, and then not at network policies, service mesh rules or other gateway objects (for example Gateway API or Istio).
 - It works in the standard AWS partition. China and GovCloud were not tried.
 - A missing permission, a result limit or a disabled region is listed as not checked.
 

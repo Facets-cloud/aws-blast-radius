@@ -23,7 +23,7 @@ REQUIRED = {
     "iam get-policy": ["--policy-arn"], "iam get-policy-version": ["--policy-arn", "--version-id"],
     "cloudtrail get-trail-status": ["--name"], "guardduty get-detector": ["--detector-id"],
     "guardduty list-findings": ["--detector-id"], "guardduty get-findings": ["--detector-id", "--finding-ids"],
-    "eks list-nodegroups": ["--cluster-name"], "eks describe-nodegroup": ["--cluster-name", "--nodegroup-name"],
+    "eks list-nodegroups": ["--cluster-name"], "eks describe-cluster": ["--name"], "eks describe-nodegroup": ["--cluster-name", "--nodegroup-name"],
     "eks list-pod-identity-associations": ["--cluster-name"],
     "eks describe-pod-identity-association": ["--cluster-name", "--association-id"],
     "s3api get-bucket-policy": ["--bucket"],
