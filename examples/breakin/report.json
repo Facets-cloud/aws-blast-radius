@@ -149,7 +149,8 @@
       "public_instances": [],
       "exposure": "",
       "node_role": false,
-      "used_by_app": false
+      "used_by_app": false,
+      "last_used": {}
     },
     {
       "role": "image-resizer",
@@ -248,7 +249,8 @@
       ],
       "exposure": "Has a public IP",
       "node_role": false,
-      "used_by_app": true
+      "used_by_app": true,
+      "last_used": {}
     },
     {
       "role": "eks-node",
@@ -284,7 +286,8 @@
       "public_instances": [],
       "exposure": "",
       "node_role": true,
-      "used_by_app": true
+      "used_by_app": true,
+      "last_used": {}
     },
     {
       "role": "billing-worker",
@@ -324,7 +327,8 @@
       "public_instances": [],
       "exposure": "",
       "node_role": false,
-      "used_by_app": true
+      "used_by_app": true,
+      "last_used": {}
     },
     {
       "role": "vendor-reporting",
@@ -377,7 +381,8 @@
       "public_instances": [],
       "exposure": "",
       "node_role": false,
-      "used_by_app": false
+      "used_by_app": false,
+      "last_used": {}
     }
   ],
   "instances": [
@@ -464,7 +469,8 @@
       "role": "image-resizer",
       "exposed": "Not known",
       "seen": "",
-      "images": []
+      "images": [],
+      "role_last_used": {}
     },
     {
       "app": "billing/worker",
@@ -472,7 +478,8 @@
       "role": "billing-worker",
       "exposed": "Not known",
       "seen": "",
-      "images": []
+      "images": [],
+      "role_last_used": {}
     },
     {
       "app": "image-resizer",
@@ -480,7 +487,8 @@
       "role": "image-resizer",
       "exposed": "Has a public IP",
       "seen": "",
-      "images": []
+      "images": [],
+      "role_last_used": {}
     },
     {
       "app": "report-job",
@@ -488,7 +496,8 @@
       "role": "image-resizer",
       "exposed": "No public IP or public load balancer seen",
       "seen": "",
-      "images": []
+      "images": [],
+      "role_last_used": {}
     },
     {
       "app": "shop",
@@ -496,7 +505,8 @@
       "role": "eks-node",
       "exposed": "No public IP or public load balancer seen",
       "seen": "",
-      "images": []
+      "images": [],
+      "role_last_used": {}
     }
   ],
   "admin_users": [],
@@ -653,10 +663,10 @@
       "filter": ""
     },
     {
-      "title": "Protect servers open to the internet: `image-resizer`",
-      "why": "1 of 1 open server has a role that can do harm. Of those roles, 1 can read secrets, 1 can read any stored file, 1 can change or copy a lot. Attack: Someone breaks into the app on the server and uses its role. Ports were not checked.",
+      "title": "Protect what is open to the internet: `shop/shop/cart`, `billing/worker`, `image-resizer`, `report-job`",
+      "why": "No Kubernetes service or ingress open to the internet was seen. 2 apps have roles that can do harm, such as `shop/shop/cart` (hand roles to services), `billing/worker` (everything in some services). 2 servers outside Kubernetes have harmful roles, 1 of them open to the internet. Attack: Someone breaks into an app that is open to the internet and uses its role. Firewall rules were not checked.",
       "step": "Step 2, then Step 4",
-      "count": 1,
+      "count": 4,
       "tab": "exposed",
       "filter": ""
     }

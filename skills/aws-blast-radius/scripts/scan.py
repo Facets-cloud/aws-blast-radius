@@ -257,6 +257,14 @@ def read_policy(aws, arn):
     return version.get("PolicyVersion", {}).get("Document", {}), ""
 
 
+def last_used(role):
+    """When anyone last used the role, from the IAM list. {} if AWS records no use (it keeps up to 400 days)."""
+    found = role.get("RoleLastUsed") or {}
+    if not found.get("LastUsedDate"):
+        return {}
+    return {"date": clean(found["LastUsedDate"])[:10], "region": clean(found.get("Region", ""))}
+
+
 def read_iam(aws):
     """Returns None if nothing could be read."""
     lists, failed = {}, {}
@@ -304,6 +312,7 @@ def read_iam(aws):
             "attached": [a["PolicyArn"] for a in r.get("AttachedManagedPolicies", [])],
             "trust": statements(r.get("AssumeRolePolicyDocument")),
             "boundary": bool(r.get("PermissionsBoundary")),
+            "last_used": last_used(r),
             "instance_profiles": [p["InstanceProfileName"] for p in r.get("InstanceProfileList", [])],
             "unread": [a["PolicyName"] for a in r.get("AttachedManagedPolicies", []) if a["PolicyArn"] in missing],
         }
@@ -921,6 +930,7 @@ def assess_roles(iam, account, instances, pod_roles):
             "node_role": any(i["cluster"] for i in used_by)
             or any(p["role"] == name and p["how"] == "EKS node role" for p in pod_roles),
             "used_by_app": bool(apps or used_by or any(p["role"] == name for p in pod_roles)),
+            "last_used": role["last_used"],
         })
     weight = {"admin": 100, "web": 30, "secret_named": 10, "passrole": 40, "files": 30, "secrets": 25, "backups": 20,
               "outside": 20, "except": 20, "wildcard": 15, "shared": 10, "any_resource": 5}
@@ -1044,6 +1054,9 @@ def workloads(iam, instances, pod_roles, entries, seen):
         ports = ", ".join(map(str, e["ports"])) or "not read"
         rows.append(row(e["service"] or e["name"], e["kind"] or "Public load balancer", "",
                         f"Reachable through public {e['type']} load balancer {e['name']}, port {ports}"))
+    for made in rows:
+        if made["role"] in roles:
+            made["role_last_used"] = roles[made["role"]]["last_used"]
     return rows
 
 
@@ -1295,12 +1308,13 @@ def top_five(data):
              "metadata": "Step 2 (On EKS, block the node's role)"}
     servers = {i["id"]: i["name"] or i["id"] for i in data["instances"]}
     for place, found in enumerate(dashboard.actions(data, dashboard.role_rows(data)), 1):
-        shown = found["rows"]
+        shown = found.get("names", found["rows"])
         if found["id"] == "keys":
             shown = sorted({k["user"] for k in data["old_keys"]})
         elif found["kind"] == "servers":
             shown = [servers[i] for i in shown]
-        out.append((place, f"{found['title']}: {names(shown)}", f"{found['why']}. Attack: {found['attack']}",
+        why = " ".join([found["why"] + ".", *found.get("more", [])])
+        out.append((place, f"{found['title']}: {names(shown)}", f"{why} Attack: {found['attack']}",
                     steps.get(found["id"], "Step 2"), found["count"], found["id"], ""))
     return sorted(out)[:5]
 

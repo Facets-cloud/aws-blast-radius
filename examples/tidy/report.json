@@ -69,7 +69,8 @@
       "role": "orders-api",
       "exposed": "No public IP or public load balancer seen",
       "seen": "",
-      "images": []
+      "images": [],
+      "role_last_used": {}
     }
   ],
   "admin_users": [],

@@ -78,6 +78,8 @@ def role_rows(data):
             "pod": r.get("node_role", False) or r["role"] in pods,
             "used": r.get("used_by_app", False),
             "boundary": r.get("boundary", False),
+            # A report from an older scan has no last use. Leave the key out, so nothing is guessed.
+            **({"last_used": r["last_used"]} if "last_used" in r else {}),
         })
     return rows
 
@@ -240,34 +242,97 @@ def people_action(data):
          "A Deny rule blocks actions. If it has a condition, test that it really blocks."])
 
 
+def harm_words(role):
+    """The most serious harm a role can do, in a few words."""
+    sure = [label for key, label in KINDS if key in HARM and key in role["can"]]
+    maybe = [f"{label}, may be limited" for key, label in KINDS if key in HARM and key in role["limited"]]
+    return (sure + maybe)[0][0].lower() + (sure + maybe)[0][1:]
+
+
+def harm_rank(role):
+    order = [key for key, _ in KINDS if key in HARM]
+    return min((part == "limited", n) for n, key in enumerate(order)
+               for part in ("can", "limited") if key in role[part])
+
+
+def service_words(service):
+    ports = ", ".join(map(str, service["ports"]))
+    number = f"port{'s' if len(service['ports']) > 1 else ''} {ports}" if ports else "port not read"
+    return f"`{service['service'] or service['name']}` ({number})"
+
+
+def app_words(app, role):
+    """What the app's role can do, and the last time it was seen. The role's own last use is not the app's."""
+    said = [harm_words(role)]
+    if app.get("seen", "").startswith("Took this role"):
+        said.append(f"seen using the role {app['seen'][-10:]}")
+    elif app.get("role_last_used"):
+        said.append(f"role last used {app['role_last_used']['date']}")
+    return f"`{app['app']}` ({', '.join(said)})"
+
+
+def few(words, total, shown):
+    """'a, b and 3 more'."""
+    rest = total - shown
+    return ", ".join(words[:shown]) + (f" and {rest} more" if rest > 0 else "")
+
+
 def exposed_action(data, roles):
-    servers = data.get("instances", [])
     by_name = {r["name"]: r for r in roles}
-    public = [i for i in servers if i.get("public")]
-    risky = [i for i in public if i.get("role") in by_name and harmful(by_name[i["role"]])]
-    if not risky:
+    harm = {n for n, r in by_name.items() if harmful(r)}
+    open_ = data.get("public_services", [])
+    services = [n for n, s in enumerate(open_) if s["kind"]]
+    workloads = data.get("workloads", [])
+    apps = [n for n, w in enumerate(workloads) if w["type"].startswith("Service account") and w["role"] in harm]
+    # Most serious first, then the most recently seen.
+    apps.sort(key=lambda n: workloads[n].get("seen", ""), reverse=True)
+    apps.sort(key=lambda n: harm_rank(by_name[workloads[n]["role"]]))
+    instances = data.get("instances", [])
+    plain_servers = [i for i in instances if i.get("role") in harm and not i.get("cluster")]
+    nodes = [i for i in instances if i.get("role") in harm and i.get("cluster") and i.get("public")]
+    plain_servers.sort(key=lambda i: not i.get("public"))
+    servers = plain_servers + nodes
+    if not (services and apps) and not any(i.get("public") for i in servers):
         return None
-    used = [by_name[n] for n in sorted({i["role"] for i in risky})]
-    found = []
-    for kinds, words in [({"admin"}, "take full control"), ({"secrets", "secret_named"}, "read secrets"),
-                         ({"files"}, "read any stored file"),
-                         ({"passrole", "wildcard", "backups", "except"}, "change or copy a lot")]:
-        sure = sum(bool(kinds & set(r["can"])) for r in used)
-        maybe = sum(bool(kinds & set(r["limited"])) and not kinds & set(r["can"]) for r in used)
-        if sure:
-            found.append(f"{sure} can {words}")
-        if maybe:
-            found.append(f"{maybe} may {words} (may be limited)")
-    why = (f"{len(risky)} of {count_of(len(public), 'open server')} {'has' if len(risky) == 1 else 'have'} "
-           f"a role that can do harm. Of those roles, {', '.join(found)}")
-    return action(
-        "exposed", "Protect servers open to the internet", why,
-        "Someone breaks into the app on the server and uses its role. Ports were not checked.",
-        [i["id"] for i in risky], "servers",
-        ["Close the ones that need not be open. Firewall rules were not checked.",
-         "Cut what each server's role can do.",
-         "Make the role keys harder to steal. Test one server first: aws ec2 modify-instance-metadata-options "
+
+    open_count = len(services)
+    why = (f"{count_of(open_count, 'Kubernetes service or ingress', 'Kubernetes services and ingresses')} "
+           f"{'is' if open_count == 1 else 'are'} open to the internet, such as "
+           f"{few([service_words(open_[n]) for n in services[:2]], open_count, 2)}"
+           if services else "No Kubernetes service or ingress open to the internet was seen")
+    more = []
+    named = {}
+    for n in apps:
+        named.setdefault(workloads[n]["app"], app_words(workloads[n], by_name[workloads[n]["role"]]))
+    if named:
+        pairs = f" ({len(apps)} app and role pairs)" if len(apps) > len(named) else ""
+        more.append(f"{count_of(len(named), 'app')} {'has a role that' if len(named) == 1 else 'have roles that'} "
+                    f"can do harm{pairs}, such as {few(list(named.values()), len(named), 2)}.")
+    elif services:
+        more.append("No app with a role that can do harm was seen.")
+    if plain_servers:
+        opened = sum(bool(i.get("public")) for i in plain_servers)
+        more.append(f"{count_of(len(plain_servers), 'server')} outside Kubernetes "
+                    f"{'has a harmful role' if len(plain_servers) == 1 else 'have harmful roles'}, "
+                    f"{opened} of them open to the internet.")
+    if nodes:
+        more.append(f"{count_of(len(nodes), 'EKS node')} open to the internet "
+                    f"{'has a harmful role' if len(nodes) == 1 else 'have harmful roles'}.")
+    if services:
+        more.append("AWS does not show whether these services reach these apps.")
+    found = action(
+        "exposed", "Protect what is open to the internet", why,
+        "Someone breaks into an app that is open to the internet and uses its role. Firewall rules were not checked.",
+        [*(f"open:{n}" for n in services), *(f"app:{n}" for n in apps), *(i["id"] for i in servers)], "exposure",
+        ["Close what need not be open.",
+         "Cut what each app's and server's role can do.",
+         "Ask your Kubernetes team which app each open service reaches.",
+         "Make a server's role keys harder to steal. Test one server first: aws ec2 modify-instance-metadata-options "
          "--instance-id ID --http-tokens required --http-put-response-hop-limit 1"])
+    listed_names = [*(open_[n]["service"] or open_[n]["name"] for n in services), *named,
+                    *(i["name"] or i["id"] for i in servers)]
+    return {**found, "more": more, "names": listed_names, "open": services, "apps": apps,
+            "servers": [i["id"] for i in servers]}
 
 
 def keys_action(data):
@@ -474,7 +539,8 @@ def page_data(data, guide):
         "others": data.get("other_accounts", []),
         "gaps": gaps,
         "breakin": breakin(data, age),
-        "actions": actions(data, roles),
+        "actions": [{**a, "why": plain(a["why"]), "more": [plain(x) for x in a.get("more", [])]}
+                    for a in actions(data, roles)],
         "signs": [{"text": plain(s["text"]), "first": day(s["first"]), "last": day(s["last"])} for s in signs],
         "identities": identity_panels(data),
         "kinds": [{"key": k, "label": label} for k, label in KINDS],
@@ -487,7 +553,9 @@ def page_data(data, guide):
         "trails": data.get("trails", []),
         "changes": change_rows(data.get("events", [])),
         "state": data.get("state_bucket", {}),
-        "servers": data.get("instances", []),
+        "servers": [{**i, "images": data.get("seen", {}).get("images", {}).get(i["id"], [])}
+                    for i in data.get("instances", [])],
+        "open": data.get("public_services", []),
         "workloads": data.get("workloads", []),
         "seen_days": data.get("seen", {}).get("days"),
         "seen_window": data.get("seen", {}).get("window", []),

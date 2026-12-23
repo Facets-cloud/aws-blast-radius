@@ -50,8 +50,8 @@ header { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: baseline; j
 .actions > li:first-child { border-top: 0; }
 .actions > li:hover { background: var(--raised); }
 .actions .rank { font: 600 13px var(--mono); color: var(--accent); }
-.actions .why { min-width: 0; overflow-wrap: anywhere; }
-.attack { display: block; }
+.actions .why { min-width: 0; overflow-wrap: anywhere; line-height: 1.4; }
+.attack, .line { display: block; }
 .how li { margin: 3px 0; }
 
 .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; padding: 8px 0;

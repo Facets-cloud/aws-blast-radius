@@ -119,6 +119,9 @@ function roleDetail(r) {
       : soft("Not in this report."),
     r.trusted_by.some(t => t.conditions.length)
       ? soft("Conditions were not tested.") : null,
+    r.last_used ? [el("h3", null, "Role last used"),
+      el("p", null, r.last_used.date ? r.last_used.date + " in " + r.last_used.region
+        : "No use recorded. AWS keeps up to 400 days.")] : null,
     r.apps.length ? [el("h3", null, "Apps using it"), list(r.apps)] : null,
     r.servers.length ? [el("h3", null, "Open servers using it"),
       r.exposure ? el("p", null, r.exposure + ".") : null, list(counted(r.servers))] : null,
@@ -214,24 +217,78 @@ const reach = i => [i.public_ip ? "has a public IP" : "",
   i.balancers?.length ? "public load balancer (" + i.balancers.join(", ") + ")" : ""]
   .filter(Boolean).join(" and ") || "not seen";
 const roleOf = name => D.roles.find(r => r.name === name);
-const canDo = role => !role ? "Not known" : roleOf(role) ? words(roleOf(role)) : "Nothing flagged";
+const canDo = role => roleOf(role) ? words(roleOf(role)) : "Nothing flagged";
 
-const serverTable = (rows, mark) => table({
+// Opening a row shows what its role can do.
+const roleBehind = name => roleOf(name) ? roleDetail(roleOf(name))
+  : soft(name ? "Nothing was flagged for the role " + name + ". This does not mean it is safe." : "No role was seen.");
+
+const serverTable = (rows, mark) => {
+  const images = rows.some(i => i.images.length);
+  return table({
+    rows: () => rows,
+    search: i => [i.name, i.id, i.region, i.cluster, i.role, ...i.images].join(" "),
+    rowClass: () => mark,
+    detail: i => el("div", null, i.images.length ? [el("h3", null, "Images pulled"), list(i.images)] : null,
+      roleBehind(i.role)),
+    widths: images ? [16, 15, 8, 11, 16, 12, 9, 13] : [19, 17, 9, 13, 19, 13, 10],
+    columns: [
+      column("Server", i => i.name || i.id),
+      column("ID", i => i.id),
+      column("Region", i => i.region),
+      column("EKS cluster", i => i.cluster || "none"),
+      column("Open to the internet", reach),
+      column("Role", i => i.role || "none seen"),
+      column("Role key protection", i => !i.metadata_on ? "off" : (i.tokens === "required" ? "new version only" : "old version allowed")
+        + ", hop limit " + i.hops),
+      images ? column("Images pulled", i => i.images.length ? plural(i.images.length, "image", "images") : "",
+        i => i.images.length) : null,
+    ].filter(Boolean),
+  });
+};
+
+// Public load balancers, and servers with their own public IP.
+const openRows = () => [
+  ...D.open.map(s => ({ name: s.service || s.name, type: s.kind || "Load balancer", ports: s.ports.join(", "),
+    balancer: s.type + " " + s.name + " (" + s.region + ")", cluster: s.cluster })),
+  ...D.servers.filter(i => i.public_ip).map(i => ({ name: i.name || i.id, type: "Server", ports: "",
+    balancer: "none, the server has a public IP (" + i.region + ")", cluster: i.cluster })),
+];
+const openTable = (rows, mark) => table({
   rows: () => rows,
-  search: i => [i.name, i.id, i.region, i.cluster, i.role].join(" "),
+  search: s => [s.name, s.type, s.ports, s.balancer, s.cluster].join(" "),
+  empty: "No public load balancer or public IP was seen in the regions that could be read.",
   rowClass: () => mark,
-  widths: [19, 17, 9, 13, 19, 13, 10],
+  widths: [27, 14, 11, 30, 18],
   columns: [
-    column("Server", i => i.name || i.id),
-    column("ID", i => i.id),
-    column("Region", i => i.region),
-    column("EKS cluster", i => i.cluster || "none"),
-    column("Open to the internet", reach),
-    column("Role", i => i.role || "none seen"),
-    column("Role key protection", i => !i.metadata_on ? "off" : (i.tokens === "required" ? "new version only" : "old version allowed")
-      + ", hop limit " + i.hops),
+    column("Name", s => s.name),
+    column("Type", s => s.type),
+    column("Ports", s => s.ports),
+    column("Load balancer", s => s.balancer),
+    column("Cluster", s => s.cluster),
   ],
 });
+
+const appTable = (rows, mark) => {
+  const seen = rows.some(w => w.seen), used = rows.some(w => w.role_last_used);
+  const lastUsed = w => !w.role_last_used ? "" : w.role_last_used.date || "no use recorded";
+  return table({
+    rows: () => rows,
+    search: w => [w.app, w.type, w.role, canDo(w.role), w.seen].join(" "),
+    empty: "No app with a service account role was seen.",
+    rowClass: () => mark,
+    detail: w => roleBehind(w.role),
+    widths: seen && used ? [20, 13, 20, 23, 14, 10] : seen || used ? [22, 14, 23, 27, 14] : [26, 16, 26, 32],
+    columns: [
+      column("App", w => w.app),
+      column("Role given by", w => w.type.replace(/^Service account \((.*)\)$/, "$1")),
+      column("Role", w => w.role),
+      column("What it can do", w => canDo(w.role)),
+      seen ? column("This app seen", w => w.seen) : null,
+      used ? column("Role last used", lastUsed) : null,
+    ].filter(Boolean),
+  });
+};
 
 const peopleTable = mark => table({
   rows: () => D.people,
@@ -266,6 +323,13 @@ function actionList(a) {
   const wanted = new Set(a.rows);
   if (a.kind === "roles") return roleTable(() => a.rows.map(roleOf), { rowClass: () => "listed role-row" });
   if (a.kind === "servers") return serverTable(D.servers.filter(i => wanted.has(i.id)), "listed");
+  if (a.kind === "exposure") {
+    const open = openRows(), servers = D.servers.filter(i => a.servers.includes(i.id));
+    return el("div", null,
+      a.open.length ? [el("h3", null, "Open to the internet"), openTable(a.open.map(n => open[n]), "listed")] : null,
+      a.apps.length ? [el("h3", null, "Apps with harmful access"), appTable(a.apps.map(n => D.workloads[n]), "listed")] : null,
+      servers.length ? [el("h3", null, "Servers with harmful roles"), serverTable(servers, "listed")] : null);
+  }
   if (a.kind === "people") return peopleTable("listed");
   if (a.kind === "keys") return keyTable("listed");
   if (a.kind === "regions") return table({
@@ -297,40 +361,25 @@ const whoViews = () => [
 // ------------------------------------------------------------- what is reachable
 
 function reachViews() {
-  const serverRows = w => w.type === "EKS nodes" || w.type === "EC2 servers";
-  const serversOf = w => D.servers.filter(i => serverRows(w)
-    && (i.cluster || i.group || i.name || i.id) === w.app && (i.role || "") === w.role);
-  // Apps whose exposure is not known go last.
-  const apps = [...D.workloads].sort((a, b) => (a.exposed === "Not known") - (b.exposed === "Not known"));
+  const apps = D.workloads.filter(w => w.type.startsWith("Service account"));
+  const idle = D.workloads.filter(w => w.exposed === "No running server seen");
+  const kept = D.workloads.some(w => w.role_last_used) || D.roles.some(r => r.last_used);
   return [
-    ["workloads", "Workloads", () => el("div", null,
-    soft("Which pods (running apps) sit behind a service is not known. Lambda and ECS were not checked."),
-    D.seen_days ? soft("\"Seen\" covers the last " + D.seen_days + " days of the activity log. Empty does not mean unused.") : null,
-    D.seen_window.length ? list(D.seen_window) : null,
-    table({
-      rows: () => apps,
-      search: w => [w.app, w.type, w.role, w.exposed, canDo(w.role), w.seen, ...(w.images || []),
-        ...serversOf(w).map(i => i.id + " " + i.name)].join(" "),
-      empty: "No app was seen: no EC2 server, service account role or public load balancer.",
-      rowClass: () => "workload-row",
-      widths: [22, 11, 19, 16, 20, 12],
-      columns: [
-        column("App", w => w.app),
-        column("Type", w => w.type),
-        column("Role", w => w.role || "Not known"),
-        column("What it can do", w => canDo(w.role)),
-        column("Open to the internet", w => w.exposed),
-        column("Seen", w => w.seen || ""),
-      ],
-      detail: w => el("div", null,
-        serversOf(w).length ? [el("h3", null, "Servers"), serverTable(serversOf(w))] : null,
-        w.images?.length ? [el("h3", null, "Images pulled"), list(w.images)] : null,
-        roleOf(w.role) ? roleDetail(roleOf(w.role)) : soft(w.role
-          ? "Nothing was flagged for the role " + w.role + ". This does not mean it is safe."
-          : "Which role serves this is not known without Kubernetes access.")),
-    }))],
-    ["servers", "Servers", () => D.servers.length ? serverTable(D.servers)
-      : soft("No running EC2 server was seen in the regions that could be read.")],
+    ["open", "Open to the internet", () => el("div", null,
+      soft("AWS does not show which pods (running apps) sit behind a service. Firewall rules, Lambda and ECS were not checked."),
+      openTable(openRows(), "open-row"))],
+    ["apps", "Apps and their access", () => el("div", null,
+      soft(kept ? "\"Role last used\" is the last use of the role by anyone, not by this app. AWS keeps up to 400 days."
+        : "This report is from a scan that did not keep when roles were last used."),
+      D.seen_days ? soft("\"This app seen\" covers the last " + D.seen_days + " days of the activity log. Empty does not mean unused.") : null,
+      D.seen_window.length ? soft(D.seen_window[0]) : null,
+      appTable(apps, "app-row"))],
+    ["servers", "Servers", () => el("div", null,
+      D.seen_window.length > 1 ? soft(D.seen_window[1]) : null,
+      D.servers.length ? serverTable(D.servers, "server-row")
+        : soft("No running EC2 server was seen in the regions that could be read."),
+      idle.length ? [el("h3", null, "EKS node groups with no running server"),
+        list(idle.map(w => w.app + ": role " + w.role))] : null)],
   ];
 }
 
@@ -414,7 +463,7 @@ function coverageViews() {
 
 const tabs = el("div", { class: "tabs", role: "tablist" });
 const sections = {}, parts = {};
-const TAB_FOR = { roles: "who", people: "who", keys: "who", servers: "reach", regions: "coverage", names: "coverage" };
+const TAB_FOR = { roles: "who", people: "who", keys: "who", servers: "reach", exposure: "reach", regions: "coverage", names: "coverage" };
 let shownTab = "fix";
 
 // A tab with a row of buttons that picks one view at a time.
@@ -432,7 +481,8 @@ function focusView(mode, id) {
   return el("div", null,
     button("\u2190 Back to Fix first", () => go("#")),
     el("h2", null, id === "breakin" ? "How to respond" : a.title),
-    id === "breakin" ? el("p", null, a.text) : [el("p", null, a.why + "."), soft("Attack: " + a.attack),
+    id === "breakin" ? el("p", null, a.text) : [el("p", null, a.why + "."), ...a.more.map(x => el("p", null, x)),
+      soft("Attack: " + a.attack),
       mode === "fix" ? button("How to fix", () => go("#how=" + id))
         : button("See them (" + a.count + ")", () => go("#fix=" + id))],
     mode === "how" ? el("ol", { class: "how" }, a.how.map(s => el("li", null, s))) : actionList(a));
@@ -486,7 +536,8 @@ function actionRows() {
     el("li", { "data-action": a.id, "data-count": a.count },
       el("span", { class: "rank" }, String(n + 1)),
       el("strong", null, a.title),
-      el("span", { class: "why" }, a.why + ".", el("span", { class: "soft attack" }, "Attack: " + a.attack)),
+      el("span", { class: "why" }, a.why + ".", a.more.map(x => el("span", { class: "line" }, x)),
+        el("span", { class: "soft attack" }, "Attack: " + a.attack)),
       el("span", { class: "go" }, button("See them (" + a.count + ")", () => go("#fix=" + a.id)),
         button("How to fix", () => go("#how=" + a.id))))));
 }

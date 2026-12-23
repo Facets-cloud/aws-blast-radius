@@ -75,7 +75,8 @@ def test_hostile_names_stay_text_and_nothing_is_requested(tmp_path):
 def test_see_them_opens_a_tab_with_as_many_rows_and_a_way_back(tmp_path, fixture):
     r = run(tmp_path, fixture)
     page = tmp_path / "out" / "report.html"
-    expected = {"full": sum("admin" in x["risks"] for x in r.json["roles"]), "exposed": 1,
+    exposed = next(a for a in dashboard.page_data(r.json, "guide")["actions"] if a["id"] == "exposed")
+    expected = {"full": sum("admin" in x["risks"] for x in r.json["roles"]), "exposed": len(exposed["rows"]),
                 "keys": len(r.json["old_keys"])}
     for name, rows in expected.items():
         shown = dom(page, tmp_path / name, f"#fix={name}")

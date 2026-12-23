@@ -69,9 +69,9 @@ def test_reachable_tab_names_every_workload_and_server(tmp_path):
     r = run(tmp_path, account(tmp_path))
     shown = dom(tmp_path / "out" / "report.html", tmp_path / "profile")
     reach = shown[shown.index('id="panel-reach"'):shown.index('id="panel-activity"')]
-    # Workloads come first: app or service account, Kubernetes service, server, each as its own row.
-    assert reach.index('data-view="workloads"') < reach.index('data-view="servers"')
-    assert reach.count('class="workload-row"') == len(r.json["workloads"]) == 4
+    # Open services, then service accounts, then servers, each as its own row.
+    assert [reach.count(f'class="{kind}-row"') for kind in ("open", "app", "server")] == [2, 1, 1]
+    assert len(r.json["workloads"]) == 4
     assert all(name in reach for name in ("pay/worker", "pay-worker", "shop/web", "shop/checkout", "legacy-web"))
     assert "i-0aaa" in reach and "EKS cluster" in reach
 
