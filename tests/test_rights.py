@@ -103,3 +103,99 @@ def test_very_long_policies_stay_quick():
     for _ in range(5):
         scan.role_risks(big, ACCOUNT)
     assert time.time() - started < 3
+
+
+def test_conditions_are_shown_in_plain_words_and_the_external_id_never_is(tmp_path):
+    trust = {"Statement": [
+        {"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"AWS": "arn:aws:iam::999988887777:root"},
+         "Condition": {"StringEquals": {"sts:ExternalId": "VERYPRIVATE-123", "aws:PrincipalOrgID": "o-abc123",
+                                        "aws:RequestedRegion": "eu-west-1"},
+                       "Bool": {"aws:MultiFactorAuthPresent": "true"},
+                       "StringNotEquals": {"sts:ExternalId": "VERYPRIVATE-456"}}},
+        {"Effect": "Allow", "Action": "sts:AssumeRoleWithWebIdentity",
+         "Principal": {"Federated": "arn:aws:iam::111122223333:oidc-provider/sign.example.com"},
+         "Condition": {"StringLike": {"sign.example.com:sub": "repo:acme/*"}}}]}
+    tagged = {"StringEquals": {"aws:ResourceTag/team": "web"}}
+    r = with_iam(tmp_path, roles=[role("vendor", allow("iam:PassRole", Condition=tagged),
+                                       AssumeRolePolicyDocument=trust)])
+    everything = r.md + json.dumps(r.json) + (tmp_path / "out" / "report.html").read_text()
+    assert "VERYPRIVATE" not in everything and "conditions that were not evaluated" not in r.md
+    said = section(r.md, "Roles with too much access")
+    for words in ("an external ID is required", "MFA (a second sign-in factor) is required",
+                  "organisation ID must be o-abc123", "web sign-in subject must match repo:acme/*",
+                  "StringEquals on aws:RequestedRegion: not evaluated",
+                  "StringNotEquals on sts:ExternalId: not evaluated"):
+        assert words in said, words
+    note = next(line for line in said.splitlines() if "aws:ResourceTag/team" in line)
+    assert "iam:PassRole" in note
+    assert "safe" not in said.lower()
+
+
+def test_the_top_says_what_was_found_and_which_accounts_were_not_checked(tmp_path):
+    empty = {f"ec2 describe-instances {r}": {} for r in ("us-east-1", "eu-west-1")}
+    empty |= {f"eks list-clusters {r}": {} for r in ("us-east-1", "eu-west-1")}
+    accounts = {"Accounts": [{"Id": ACCOUNT, "Name": "this-one", "Status": "ACTIVE"},
+                             {"Id": "222233334444", "Name": "payments", "Status": "ACTIVE",
+                              "Email": "owner@example.com"}]}
+    for name, answer in (("listed", accounts), ("denied", {"__error__": "AccessDeniedException"})):
+        (tmp_path / name).mkdir()
+        r = run(tmp_path / name, variant(tmp_path / name, "tidy",
+                                         {**empty, "organizations list-accounts": answer}))
+        top = r.md.split("\n## ")[0]
+        assert "No EC2 servers or EKS clusters were found in the regions checked." in top
+        assert f"Only account {ACCOUNT} was checked." in top
+        if name == "listed":
+            assert "payments" in top and "222233334444" in top
+            assert "owner@example.com" not in r.md + json.dumps(r.json)
+        else:
+            assert "may not list the accounts in your organisation" in top
+
+
+def test_one_secret_is_named_and_a_grant_on_other_things_is_not_a_secret_grant(tmp_path):
+    one = "arn:aws:secretsmanager:us-east-1:111122223333:secret:ci/token-??????"
+    r = with_iam(tmp_path, roles=[
+        role("one", allow("secretsmanager:GetSecretValue", one)),
+        role("every", allow("secretsmanager:GetSecretValue", "arn:aws:secretsmanager:*:*:secret:*")),
+        role("short", allow("secretsmanager:GetSecretValue", "arn:aws:secretsmanager:*")),
+        role("bucket-only", allow("*", "arn:aws:s3:::some-bucket/*"))])
+    assert "secrets" not in found(r, "one")["risks"]
+    assert "`ci/token`" in found(r, "one")["risks"]["secret_named"]
+    assert found(r, "every")["risks"]["secrets"] == "can read secrets"
+    assert "secrets" in found(r, "short")["risks"]
+    assert not {"secrets", "secret_named"} & set(found(r, "bucket-only")["risks"])
+
+
+def lambda_trust():
+    return {"Statement": [{"Effect": "Allow", "Principal": {"Service": "lambda.amazonaws.com"},
+                           "Action": "sts:AssumeRole"}]}
+
+
+def test_other_ways_to_become_admin_are_counted_only_when_they_lead_somewhere(tmp_path):
+    arn = f"arn:aws:iam::{ACCOUNT}:role/"
+    admins = {"GroupName": "admins", "Arn": f"arn:aws:iam::{ACCOUNT}:group/admins", "AttachedManagedPolicies": [],
+              "GroupPolicyList": [{"PolicyName": "all", "PolicyDocument": {"Statement": [allow("*")]}}]}
+    joiner = {"UserName": "joiner", "Arn": f"arn:aws:iam::{ACCOUNT}:user/joiner", "GroupList": [],
+              "AttachedManagedPolicies": [], "UserPolicyList": [{"PolicyName": "p", "PolicyDocument": {
+                  "Statement": [allow("iam:AddUserToGroup")]}}]}
+    r = with_iam(tmp_path, users=[joiner], groups=[admins], roles=[
+        role("self", allow("iam:PutRolePolicy", arn + "self")),
+        role("retrust", allow("iam:UpdateAssumeRolePolicy", arn + "boss")),
+        role("adder", allow("iam:AddUserToGroup")),
+        role("versions", allow("iam:CreatePolicyVersion", "arn:aws:iam::*:policy/*"),
+             AttachedManagedPolicies=[{"PolicyArn": "arn:aws:iam::aws:policy/ReadOnlyAccess",
+                                       "PolicyName": "ReadOnlyAccess"}]),
+        role("taker", allow(["iam:PutRolePolicy", "iam:UpdateAssumeRolePolicy"], arn + "app-*")),
+        role("writer", allow("iam:PutRolePolicy", arn + "app-*")),
+        role("nothing-there", allow("iam:PutRolePolicy", arn + "gone-*")),
+        role("app-one", allow("sqs:SendMessage")),
+        role("boss", allow("*"), AssumeRolePolicyDocument=lambda_trust()),
+        role("starter", allow("iam:PassRole", arn + "boss"),
+             allow(["lambda:CreateFunction", "lambda:InvokeFunction"])),
+        role("passer-only", allow("iam:PassRole", arn + "boss")),
+        role("harmless", allow("iam:PassRole", arn + "app-one"),
+             allow(["lambda:CreateFunction", "lambda:InvokeFunction"]))])
+    sure = {x["role"] for x in r.json["roles"] if "admin" in x["risks"]}
+    maybe = {x["role"] for x in r.json["roles"] if "admin" in x["limited"]}
+    assert sure == {"boss", "self", "taker", "starter", "retrust"}
+    assert maybe == {"writer", "adder"}
+    assert [u["user"] for u in r.json["admin_users"]] == ["joiner"]

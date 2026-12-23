@@ -129,11 +129,15 @@ function roleDetail(r) {
         column("Actions", g => g.actions.join(", ")),
         column("On", g => (g.except_listed ? "everything except " : "") + g.resources.join(", ")
           + (g.more_resources ? " and " + g.more_resources + " more" : "")
-          + (g.conditional ? " (only under a condition)" : "")),
+          + (g.conditions?.length ? " (condition: " + g.conditions.join("; ") + ")" : "")),
       ],
     })] : soft("The policy lines are not in this report."),
     el("h3", null, "Who can use it"),
-    r.trusted_by.length ? list(r.trusted_by) : soft("Not in this report."),
+    r.trusted_by.length ? list(r.trusted_by.map(t => t.who
+      + (t.conditions.length ? ", with conditions: " + t.conditions.join("; ") : ", with no condition")))
+      : soft("Not in this report."),
+    r.trusted_by.some(t => t.conditions.length)
+      ? soft("Conditions are shown as written. They were not tested, and a condition alone does not make a role safe.") : null,
     r.apps.length ? [el("h3", null, "Apps seen using it"), list(r.apps)] : null,
     r.servers.length ? [el("h3", null, "Internet-facing servers using it"), list(r.servers)] : null,
     r.used || r.apps.length ? null : soft("No EC2 server or pod was seen using it. Lambda and ECS were not read, and last use was not checked."),
@@ -378,6 +382,11 @@ function missedPanel() {
       empty: "Every read that was tried worked. The limits below still apply.",
       columns: [column("What", m => m.what), column("Why", m => m.why), column("Region", m => m.regions.join(", "))],
     }),
+    D.others.length ? [el("h3", null, "Other accounts, not checked"), table({
+      rows: () => D.others,
+      search: a => a.name + " " + a.id,
+      columns: [column("Account", a => a.name), column("ID", a => a.id)],
+    })] : null,
     el("h3", null, "This check never covers"), list(D.limits));
 }
 
@@ -428,6 +437,7 @@ function start() {
       + ". This page lists weak spots. Keep it private."),
     el("h1", { class: D.signs.length ? "mark" : null }, D.verdict),
     D.age === null ? null : soft("The newest sign was " + plural(Math.max(D.age, 0), "day", "days") + " old at the time of this check."),
+    D.scope.length ? el("div", { class: "box scope" }, D.scope.map(line => el("p", null, line))) : null,
     tiles,
     el("h2", null, "Fix these first"),
     top,

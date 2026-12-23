@@ -21,6 +21,7 @@ KINDS = [
     ("passrole", "Hand roles to services", "can hand roles to AWS services"),
     ("files", "Read any S3 file", "can read files in any S3 bucket"),
     ("secrets", "Read secrets", "can read secrets"),
+    ("secret_named", "Read named secrets only", "can read named secrets"),
     ("backups", "Copy or restore backups", "can copy or restore backups"),
     ("except", "Everything except a list", "allow everything except a list"),
     ("wildcard", "All actions of some services", "have all actions of some services"),
@@ -176,6 +177,8 @@ def page_data(data, guide):
     return {
         "account": data["account"], "identity": data["identity"], "time": data["time"],
         "regions": data["regions"], "guide": guide,
+        "scope": [plain(line) for line in data.get("scope", [])],
+        "others": data.get("other_accounts", []),
         "verdict": verdict(data, full, people, len(missed)),
         "age": (datetime.date.fromisoformat(day(data["time"])) - datetime.date.fromisoformat(day(newest))).days
         if newest else None,

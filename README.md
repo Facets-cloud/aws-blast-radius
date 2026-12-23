@@ -18,6 +18,8 @@ People and roles that can take full control of the account come first. That mean
 4. Which roles can read your Terraform state bucket, if you name it.
 5. Up to five things to fix first, with the guide step for each.
 
+It checks one account. At the top it says if no EC2 servers or EKS clusters were found, and names the other accounts in your AWS organisation that were not checked, if your identity may list them.
+
 The report says "this may be a break-in" at the top for a high severity GuardDuty finding, for logging or GuardDuty being turned off, or for one identity being refused AI model calls in three or more regions. Each can have an innocent reason, and a break-in can happen without any of them.
 
 For each identity behind such a sign, it also lists what else that identity did around the same time (what worked, then what was refused) and whether its access keys are still active.

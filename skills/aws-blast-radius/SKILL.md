@@ -49,9 +49,10 @@ description: Read-only check of one AWS account for blast radius risks. It looks
 6. Then read `blast-radius-report/report.md` and reply with a short summary, in this order:
    1. If it says this may be a break-in: say that first, with the dates, and list the signs. For each flagged identity say what worked before what was refused, and whether its keys are active, inactive or deleted. Point to "If you find something" in the guide. Change nothing.
    2. The five things to fix first, with why and the guide step.
-   3. What could not be checked, including every missing permission or region. Group them; the full list is in the dashboard.
-   4. Where the report files are.
-   5. The report's last line about the free assessment, once, as written.
+   3. Which account was checked, the other accounts that were not, and whether no servers or EKS clusters were found (the lines near the top of the report).
+   4. What could not be checked, including every missing permission or region. Group them; the full list is in the dashboard.
+   5. Where the report files are.
+   6. The report's last line about the free assessment, once, as written.
 
 Where the report says "its policies allow this, but ... may limit it", keep those words. Do not state that right as a fact.
 

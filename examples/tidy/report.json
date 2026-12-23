@@ -1,7 +1,7 @@
 {
   "account": "111122223333",
   "identity": "arn:aws:sts::111122223333:assumed-role/security-audit/priya",
-  "time": "2026-12-23 07:40 UTC",
+  "time": "2026-12-23 08:01 UTC",
   "regions": [
     "eu-west-1",
     "us-east-1"
@@ -43,6 +43,13 @@
     }
   ],
   "pod_roles": [],
+  "clusters": [],
+  "other_accounts": [],
+  "scope": [
+    "Only account 111122223333 was checked.",
+    "AWS listed no other account in your organisation.",
+    "No EKS clusters were found in the regions checked."
+  ],
   "admin_users": [],
   "limited_admin_users": [],
   "state_bucket": {

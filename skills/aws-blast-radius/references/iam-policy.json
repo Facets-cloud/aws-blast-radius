@@ -26,7 +26,8 @@
         "iam:GetLoginProfile",
         "iam:GetPolicy",
         "iam:GetPolicyVersion",
-        "iam:ListAccessKeys"
+        "iam:ListAccessKeys",
+        "organizations:ListAccounts"
       ],
       "Resource": "*"
     },

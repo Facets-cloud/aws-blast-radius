@@ -188,3 +188,214 @@ def bucket_read(statements, bucket, boundary=False):
     if boundary:
         reasons.add(BOUNDARY)
     return reasons
+
+
+# ---------------------------------------------------------------- conditions in plain words
+
+def shown(values):
+    items = [str(v) for v in as_list(values)]
+    return " or ".join(items[:3]) + (f" or {len(items) - 3} more" if len(items) > 3 else "")
+
+
+def condition_line(operator, key, values):
+    """One condition in plain words. An external ID's value is never returned."""
+    name, how = key.lower(), operator.lower()
+    skipped_if_absent = how.endswith("ifexists") or how.startswith("forallvalues:")
+    base = how.split(":")[-1].removesuffix("ifexists")
+    line = ""
+    # Only plain "it must be" tests are put into words. Negated and unusual ones are not.
+    if base in ("bool", "stringequals", "stringlike", "arnequals", "arnlike", "stringequalsignorecase"):
+        must = "must match" if base.endswith("like") else "must be"
+        if name == "sts:externalid":
+            line = "an external ID is required"
+        elif name == "aws:multifactorauthpresent" and shown(values).lower() == "true":
+            line = "MFA (a second sign-in factor) is required"
+        elif name in ("aws:sourceaccount", "aws:sourceowner", "aws:principalaccount"):
+            line = f"source account {must} {shown(values)}"
+        elif name == "aws:sourcearn":
+            line = f"source ARN {must} {shown(values)}"
+        elif name == "aws:principalarn":
+            line = f"caller ARN {must} {shown(values)}"
+        elif name in ("aws:principalorgid", "aws:sourceorgid"):
+            line = f"organisation ID {must} {shown(values)}"
+        elif ":" in name and name.endswith(":sub"):
+            line = f"web sign-in subject {must} {shown(values)}"
+        elif ":" in name and name.endswith(":aud"):
+            line = f"web sign-in audience {must} {shown(values)}"
+    if not line:
+        return f"{operator} on {key}: not evaluated"
+    return line + (" (not checked when a request does not carry it)" if skipped_if_absent else "")
+
+
+def condition_lines(statement):
+    # A Deny's condition says when it blocks, so "must be" words would read backwards.
+    if statement.get("Effect") == "Deny":
+        return [f"{operator} on {key}: not evaluated"
+                for operator, tests in (statement.get("Condition") or {}).items() for key in tests]
+    return [condition_line(operator, key, values)
+            for operator, tests in (statement.get("Condition") or {}).items()
+            for key, values in tests.items()]
+
+
+def statement_actions(statement):
+    """'Allow iam:PassRole' or 'Deny everything except iam:*', shortened."""
+    excluded = "NotAction" in statement
+    actions = as_list(statement.get("NotAction" if excluded else "Action"))
+    text = ", ".join(map(str, actions[:4])) + (f" and {len(actions) - 4} more" if len(actions) > 4 else "")
+    return f"{statement.get('Effect')} {'everything except ' if excluded else ''}{text}"
+
+
+# ---------------------------------------------------------------- which secrets
+
+def secret_scope(statements, actions):
+    """Which secrets these statements reach: "all", a list of names, or [] for none."""
+    names = []
+    for s in statements:
+        for action in actions:
+            if not names_action(s, action):
+                continue
+            if "NotResource" in s:
+                return "all"
+            service = action.split(":")[0]
+            prefix = "secret:" if service == "secretsmanager" else "parameter/"
+            for resource in as_list(s.get("Resource")):
+                if resource == "*":
+                    return "all"
+                parts = resource.split(":", 5)
+                if len(parts) < 6:
+                    if resource.endswith("*") and f"arn:aws:{service}:".startswith(resource[:-1]):
+                        return "all"
+                    continue
+                if not fnmatch.fnmatchcase(service, parts[2]):
+                    continue
+                rest = parts[5]
+                if rest.endswith("*") and prefix.startswith(rest[:-1]) or rest == prefix + "*":
+                    return "all"
+                if rest.startswith(prefix):
+                    names.append(rest[len(prefix):].removesuffix("-??????"))
+    return list(dict.fromkeys(names))
+
+
+# ---------------------------------------------------------------- other ways to become admin
+
+ROLE_WRITES = ["iam:AttachRolePolicy", "iam:PutRolePolicy"]
+USER_WRITES = ["iam:AttachUserPolicy", "iam:PutUserPolicy"]
+GROUP_WRITES = ["iam:AttachGroupPolicy", "iam:PutGroupPolicy"]
+VERSION_WRITES = ["iam:CreatePolicyVersion", "iam:SetDefaultPolicyVersion"]
+# (service, principal a role must trust, actions needed: one from each group)
+STARTERS = [
+    ("Lambda", "lambda.amazonaws.com",
+     [["lambda:CreateFunction"], ["lambda:InvokeFunction", "lambda:CreateEventSourceMapping"]]),
+    ("EC2", "ec2.amazonaws.com", [["ec2:RunInstances"]]),
+    ("ECS", "ecs-tasks.amazonaws.com",
+     [["ecs:RegisterTaskDefinition"], ["ecs:RunTask", "ecs:CreateService", "ecs:StartTask"]]),
+    ("CloudFormation", "cloudformation.amazonaws.com", [["cloudformation:CreateStack"]]),
+    ("Glue", "glue.amazonaws.com", [["glue:CreateDevEndpoint"]]),
+    ("CodeBuild", "codebuild.amazonaws.com", [["codebuild:CreateProject"], ["codebuild:StartBuild"]]),
+    ("SageMaker", "sagemaker.amazonaws.com", [["sagemaker:CreateNotebookInstance"]]),
+]
+NEEDS_USE = "the need to also be able to use one of those roles"
+
+
+def hits(statement, arn):
+    if "NotResource" in statement:
+        return not any(fnmatch.fnmatchcase(arn, r) for r in as_list(statement["NotResource"]))
+    return any(fnmatch.fnmatchcase(arn, r) for r in as_list(statement.get("Resource")))
+
+
+def on(statements, action, arn, boundary):
+    """The right to do this action to this one resource: None, or (reasons, granting)."""
+    return right(statements, action, lambda s: hits(s, arn), boundary)
+
+
+def both(*found):
+    """Several rights needed together."""
+    return set().union(*(f[0] for f in found)), [s for f in found for s in f[1]]
+
+
+def _own_paths(statements, holder, iam):
+    """Changing its own permissions, or joining an admin group."""
+    boundary, arn = holder.get("boundary", False), holder["arn"]
+    own = [(a, arn, "itself") for a in (ROLE_WRITES if ":role/" in arn else USER_WRITES)]
+    own += [(a, iam["groups"][g]["arn"], f"its group {g}") for g in holder.get("groups", [])
+            if g in iam["groups"] for a in GROUP_WRITES]
+    # AWS's own policies cannot be edited.
+    own += [(a, policy, "a policy it has") for policy in holder.get("attached", [])
+            if ":iam::aws:" not in policy for a in VERSION_WRITES]
+    for action, target, where in own:
+        found = on(statements, action, target, boundary)
+        if found:
+            yield f"`{action}` on {where}", found[0], found[1]
+    for name, group in iam["groups"].items():
+        control = full_control(group["statements"])
+        found = control and not control[1] and on(statements, "iam:AddUserToGroup", group["arn"], boundary)
+        if found:
+            # A user adds itself. A role would also need to sign in as the user it added.
+            reasons = found[0] if ":user/" in arn else found[0] | {"the need to also sign in as that user"}
+            yield f"`iam:AddUserToGroup` to the admin group {name}", reasons, found[1]
+
+
+def _other_role_paths(statements, holder, iam):
+    """Changing the permissions of another role it can reach."""
+    boundary = holder.get("boundary", False)
+    for name, role in iam["roles"].items():
+        if role["service_linked"] or role["arn"] == holder["arn"]:
+            continue
+        retrust = on(statements, "iam:UpdateAssumeRolePolicy", role["arn"], boundary)
+        control = retrust and full_control(role["statements"], role.get("boundary", False))
+        if control and not control[1]:
+            yield f"`iam:UpdateAssumeRolePolicy` on the admin role {name}", retrust[0], retrust[1]
+        for action in ROLE_WRITES:
+            write = on(statements, action, role["arn"], boundary)
+            if not write:
+                continue
+            trust = retrust
+            reasons, granting = both(write, trust) if trust else both(write)
+            if role.get("boundary"):
+                reasons.add(BOUNDARY)
+            if trust:
+                yield f"`{action}` and `iam:UpdateAssumeRolePolicy` on the role {name}", reasons, granting
+            else:
+                yield f"`{action}` on the role {name}", reasons | {NEEDS_USE}, granting
+            break
+
+
+def _pass_role_paths(statements, holder, iam):
+    """Starting a new service that runs as an admin role."""
+    boundary = holder.get("boundary", False)
+    startable = []
+    for service, principal, needed in STARTERS:
+        found = [best_right(statements, group, boundary=boundary) for group in needed]
+        if all(found):
+            startable.append((service, principal, [(f[1], f[2]) for f in found]))
+    for name, role in iam["roles"].items() if startable else []:
+        if role["arn"] == holder["arn"]:
+            continue
+        passing = on(statements, "iam:PassRole", role["arn"], boundary)
+        control = passing and full_control(role["statements"], role.get("boundary", False))
+        if not control or control[1]:
+            continue
+        trusted = {p for s in role["trust"] if s.get("Effect") == "Allow" and isinstance(s.get("Principal"), dict)
+                   for p in as_list(s["Principal"].get("Service"))}
+        for service, principal, found in startable:
+            if principal in trusted and (service != "EC2" or role.get("instance_profiles")):
+                reasons, granting = both(passing, *found)
+                yield f"`iam:PassRole` of the admin role {name} to a new {service} resource", reasons, granting
+
+
+def other_ways(holder, iam):
+    """Ways to full control that are not a rule on every resource: None, or (text, reasons, granting).
+
+    A confirmed way is preferred. Each needs a target that exists in this account.
+    """
+    statements = holder["statements"]
+    if not iam or not any(s.get("Effect") == "Allow" and names_action(s, a) for s in statements
+                          for a in ESCALATION + ["iam:AddUserToGroup", "iam:PassRole"]):
+        return None
+    first = None
+    for paths in (_own_paths, _other_role_paths, _pass_role_paths):
+        for found in paths(statements, holder, iam):
+            if not found[1]:
+                return found
+            first = first or found
+    return first

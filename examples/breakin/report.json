@@ -1,7 +1,7 @@
 {
   "account": "111122223333",
   "identity": "arn:aws:sts::111122223333:assumed-role/deploy-admin/sam",
-  "time": "2026-12-23 07:40 UTC",
+  "time": "2026-12-23 08:01 UTC",
   "regions": [
     "eu-west-1",
     "us-east-1"
@@ -135,11 +135,14 @@
           ],
           "more_resources": 0,
           "except_listed": false,
-          "conditional": false
+          "conditions": []
         }
       ],
       "trusted_by": [
-        "codebuild.amazonaws.com"
+        {
+          "who": "codebuild.amazonaws.com",
+          "conditions": []
+        }
       ],
       "boundary": false,
       "internet_facing": false,
@@ -176,7 +179,7 @@
           ],
           "more_resources": 0,
           "except_listed": false,
-          "conditional": false
+          "conditions": []
         },
         {
           "right": "passrole",
@@ -189,7 +192,7 @@
           ],
           "more_resources": 0,
           "except_listed": false,
-          "conditional": false
+          "conditions": []
         },
         {
           "right": "secrets",
@@ -202,7 +205,7 @@
           ],
           "more_resources": 0,
           "except_listed": false,
-          "conditional": false
+          "conditions": []
         },
         {
           "right": "files",
@@ -215,7 +218,7 @@
           ],
           "more_resources": 0,
           "except_listed": false,
-          "conditional": false
+          "conditions": []
         },
         {
           "right": "any_resource",
@@ -228,11 +231,14 @@
           ],
           "more_resources": 0,
           "except_listed": false,
-          "conditional": false
+          "conditions": []
         }
       ],
       "trusted_by": [
-        "ec2.amazonaws.com"
+        {
+          "who": "ec2.amazonaws.com",
+          "conditions": []
+        }
       ],
       "boundary": false,
       "internet_facing": true,
@@ -262,11 +268,14 @@
           ],
           "more_resources": 0,
           "except_listed": false,
-          "conditional": false
+          "conditions": []
         }
       ],
       "trusted_by": [
-        "ec2.amazonaws.com"
+        {
+          "who": "ec2.amazonaws.com",
+          "conditions": []
+        }
       ],
       "boundary": false,
       "internet_facing": false,
@@ -280,9 +289,7 @@
         "wildcard": "has whole-service permissions: `dynamodb:*`"
       },
       "limited": {},
-      "notes": [
-        "its trust rules have conditions that were not evaluated"
-      ],
+      "notes": [],
       "apps": [
         "billing/worker"
       ],
@@ -298,11 +305,16 @@
           ],
           "more_resources": 0,
           "except_listed": false,
-          "conditional": false
+          "conditions": []
         }
       ],
       "trusted_by": [
-        "arn:aws:iam::111122223333:oidc-provider/oidc.eks.example"
+        {
+          "who": "arn:aws:iam::111122223333:oidc-provider/oidc.eks.example",
+          "conditions": [
+            "web sign-in subject must be system:serviceaccount:billing:worker"
+          ]
+        }
       ],
       "boundary": false,
       "internet_facing": false,
@@ -333,7 +345,7 @@
           ],
           "more_resources": 0,
           "except_listed": false,
-          "conditional": false
+          "conditions": []
         },
         {
           "right": "any_resource",
@@ -347,11 +359,14 @@
           ],
           "more_resources": 0,
           "except_listed": false,
-          "conditional": false
+          "conditions": []
         }
       ],
       "trusted_by": [
-        "arn:aws:iam::999988887777:root"
+        {
+          "who": "arn:aws:iam::999988887777:root",
+          "conditions": []
+        }
       ],
       "boundary": false,
       "internet_facing": false,
@@ -412,6 +427,14 @@
       "how": "EKS node role",
       "app": "shop/general"
     }
+  ],
+  "clusters": [
+    "shop"
+  ],
+  "other_accounts": [],
+  "scope": [
+    "Only account 111122223333 was checked.",
+    "AWS listed no other account in your organisation."
   ],
   "admin_users": [],
   "limited_admin_users": [],
