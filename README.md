@@ -18,7 +18,7 @@ People and roles that can take full control of the account come first. That mean
 2. IAM users who can take full control, directly or through a group, and roles with too much access.
 3. What can be reached from the internet: public load balancers (classic, application and network), named after the Kubernetes service or ingress where AWS tags show it, and servers with a public IP. The dashboard's "What is reachable" tab has three views: what is open to the internet, apps (service accounts) with their role, what it can do and when the role was last used, and servers. The role's last use comes from IAM (up to 400 days) and is the role's, not one app's. AWS does not show whether an open service reaches an app. From CloudTrail, for the last 7 days only, it also shows which service account took which role and which images each running server pulled.
    Also EC2 and EKS metadata service settings, and pod roles where AWS shows them.
-4. Which roles can read your Terraform state bucket, if you name it.
+4. Which roles can read your Terraform state bucket, if you name it. Also roles whose trust rules name an EKS server role: pods on those servers may be able to take them, for example with kube2iam. This needs no Kubernetes access.
 5. What to fix first. Something is suggested only when this account's own data makes it matter, with what was seen and the attack it assumes. For example, threat alarms are suggested only for regions where servers run or where calls were already refused. `report.md` names up to five; the dashboard lists them all, with the rows behind each and how to fix it.
 
 ### Optional: look inside Kubernetes
@@ -28,6 +28,8 @@ Without this, the report cannot say which pods (running apps) sit behind a publi
 - public load balancer, then pods, then their service account, then its AWS role (through IAM roles for service accounts or EKS Pod Identity)
 - likely paths from the internet to a role that can do harm. Open does not mean breakable
 - pods that can use their server's (node's) role, because of host network, the hop limit or the old metadata version
+- roles that kube2iam or kiam give to pods through the `iam.amazonaws.com/role` annotation
+- public load balancers with no pods behind them, which you can check and remove
 
 Make a separate file for this. Your own `~/.kube/config` is refused and nothing is written to it:
 
@@ -36,7 +38,7 @@ aws eks update-kubeconfig --name CLUSTER --region REGION --profile NAME --kubeco
 python3 skills/aws-blast-radius/scripts/scan.py --profile NAME --kubeconfig ./scan-kubeconfig
 ```
 
-It needs `kubectl`, and an identity the cluster lets list these four things. Before the scan, the start screen shows each cluster, whether access works, and a warning if the kubeconfig can also change things (asked with `kubectl auth can-i`). The only reads are `kubectl get` of `services`, `ingresses`, `pods` and `serviceaccounts`, in all namespaces. It never reads secrets or config maps. The answers can contain environment values and annotations; the script keeps only names, pod labels, service selectors, load balancer addresses, node names, the host network setting and the role named on a service account, and saves no environment values. It only reads a cluster whose API address matches an EKS cluster of the scanned account. It grants no access and changes nothing.
+It needs `kubectl`, and an identity the cluster lets list these four things. Before the scan, the start screen shows each cluster, whether access works, and a warning if the kubeconfig can also change things (asked with `kubectl auth can-i`). The only reads are `kubectl get` of `services`, `ingresses`, `pods` and `serviceaccounts`, in all namespaces. It never reads secrets or config maps. The answers can contain environment values and annotations; the script keeps only names, pod labels, service selectors, load balancer addresses, node names, the host network setting, the roles named on pods and service accounts, and three kube2iam or kiam settings, and saves no environment values. It only reads a cluster whose API address matches an EKS cluster of the scanned account. It grants no access and changes nothing.
 
 Joins are exact: a load balancer is matched by the address Kubernetes reports on a service or ingress, a server by the pod's node name. Nothing is matched by look-alike names.
 

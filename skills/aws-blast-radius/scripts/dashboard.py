@@ -58,7 +58,35 @@ def script_error(item):
     return item["what"].endswith("describe-tags") and "ParamValidation" in item["why"]
 
 
+def server_roles(instances, pod_roles):
+    """{role on an EKS server: its clusters}."""
+    found = {}
+    for i in instances:
+        if i.get("cluster") and i.get("role"):
+            found.setdefault(i["role"], set()).add(i["cluster"])
+    for p in pod_roles:
+        if p["how"] == "EKS node role":
+            found.setdefault(p["role"], set()).add(p["app"].split("/")[0])
+    return found
+
+
+def node_takers(trusted_by, name, nodes, account):
+    """{cluster: limited by a condition} for clusters whose server role the trust rules name."""
+    found = {}
+    for t in trusted_by:
+        taker = t["who"].rsplit("/", 1)[-1]
+        if t["who"].startswith(f"arn:aws:iam::{account}:role/") and taker != name:
+            for cluster in nodes.get(taker, ()):
+                found[cluster] = found.get(cluster, True) and bool(t["conditions"])
+    return found
+
+
+def on_servers(clusters):
+    return f"pods on {', '.join(clusters)}'s servers can take it"
+
+
 def role_rows(data):
+    nodes = server_roles(data.get("instances", []), data.get("pod_roles", []))
     pods = {p["role"] for p in data.get("pod_roles", [])}
     rows = []
     for r in data.get("roles") or []:
@@ -77,6 +105,8 @@ def role_rows(data):
             "internet": r.get("internet_facing", False),
             "pod": r.get("node_role", False) or r["role"] in pods,
             "used": r.get("used_by_app", False),
+            "node": sorted(node_takers(r.get("trusted_by", []), r["role"], nodes, data.get("account"))),
+            "node_limited": all(node_takers(r.get("trusted_by", []), r["role"], nodes, data.get("account")).values()),
             "boundary": r.get("boundary", False),
             # A report from an older scan has no last use. Leave the key out, so nothing is guessed.
             **({"last_used": r["last_used"]} if "last_used" in r else {}),
@@ -175,7 +205,7 @@ def by_service(role):
 
 def way_in(role):
     """Has this scan seen how an outsider could get to hold this role?"""
-    return role["used"] or has(role, "outside") or has(role, "web") or by_service(role)
+    return role["used"] or bool(role["node"]) or has(role, "outside") or has(role, "web") or by_service(role)
 
 
 def stolen(data):
@@ -210,7 +240,8 @@ def full_action(roles, account):
         ways = [(sum(r["used"] for r in seen), "used by a server or pod"),
                 (sum(has(r, "outside") for r in seen), "open to other accounts"),
                 (sum(has(r, "web") for r in seen), "open to web sign-in"),
-                (sum(by_service(r) for r in seen), "used by an AWS service")]
+                (sum(by_service(r) for r in seen), "used by an AWS service"),
+                (sum(bool(r["node"]) for r in seen), "open to pods on your clusters' servers")]
         if len(seen) == 1:
             services = sorted({t["who"].split(".")[0] for t in seen[0]["trusted_by"]
                                if t["who"].endswith(".amazonaws.com") and t["who"] != "ec2.amazonaws.com"})
@@ -239,6 +270,29 @@ def full_action(roles, account):
          "See what a role has used: aws iam generate-service-last-accessed-details --arn ROLE_ARN, "
          "then aws iam get-service-last-accessed-details --job-id JOB_ID",
          "Give it only what it uses. Test first. Keep the old permissions so you can undo."])
+
+
+def nodes_action(roles):
+    """Roles that name a server role in their trust rules. kube2iam and similar tools hand these to pods."""
+    found = [r for r in roles if r["node"] and harmful(r)]
+    if not found:
+        return None
+    clusters = sorted({c for r in found for c in r["node"]})
+    why = (f"{count_of(len(found), 'role')} that can do harm "
+           f"{'trusts' if len(found) == 1 else 'trust'} the server role of {few(clusters, len(clusters), 3)}. "
+           "Pods there can take them, for example if the cluster runs kube2iam")
+    full = sum(has(r, "admin") for r in found)
+    if full:
+        why += f". {full} with full control"
+    limited = sum(r["node_limited"] for r in found)
+    if limited:
+        why += f". For {limited}, a condition may limit it"
+    return action(
+        "nodes", "Limit which roles pods can take", why,
+        "Someone breaks into one pod and takes one of these roles.", [r["name"] for r in found], "roles",
+        ["In each role's trust rule (who may use it), check why the server's role is named.",
+         "Give the app that needs it its own role (IRSA or EKS Pod Identity), then remove the server's role.",
+         "With kube2iam or kiam, limit which namespaces may name which roles."])
 
 
 def people_action(data):
@@ -334,10 +388,16 @@ def exposed_action(data, roles):
     if paths:
         more.append(f"Likely path to harm for {count_of(len({p['app'] for p in paths}), 'app')}. "
                     "Open does not mean breakable.")
+    elif inside.get("not_understood"):
+        more.append("Some ways pods get roles were not understood, so a path may be missing.")
     elif inside.get("clusters") and not any(c["not_read"] for c in inside["clusters"]):
         more.append("No likely path to harm found in the clusters read.")
     elif services:
         more.append("AWS does not show if one reaches the other.")
+    removable = len(inside.get("empty", []))
+    if removable:
+        more.append(f"{count_of(removable, 'public load balancer')} with no pods behind "
+                    f"{'it' if removable == 1 else 'them'}: check and remove.")
     found = action(
         "exposed", "Protect what is open to the internet", why,
         "Someone breaks into an open app and uses its role.",
@@ -491,6 +551,7 @@ def actions(data, roles):
     found = [
         logging_action(data),
         full_action(roles, data["account"]),
+        nodes_action(roles),
         people_action(data),
         web_action(roles),
         exposed_action(data, roles),

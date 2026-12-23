@@ -517,7 +517,7 @@ def read_compute(aws, regions):
                 # Only these fields are kept. User data is never requested.
                 tags = {t["Key"]: t["Value"] for t in i.get("Tags", [])}
                 cluster = tags.get("eks:cluster-name") or next(
-                    (k.split("/", 1)[1] for k in tags if k.startswith("kubernetes.io/cluster/")), "")
+                    (k.split("/", 2)[2] for k in tags if k.startswith("kubernetes.io/cluster/")), "")
                 options = i.get("MetadataOptions", {})
                 instances.append({
                     "id": clean(i["InstanceId"]), "region": region,
@@ -887,7 +887,7 @@ def trusted_by(role):
         values = ["anyone"] if principal == "*" else [v for group in principal.values() for v in as_list(group)]
         conditions = [clean(line, 300) for line in condition_lines(s)]
         found += [{"who": clean(v, 200), "conditions": conditions} for v in values]
-    return found[:10]
+    return found[:50]
 
 
 def irsa_apps(role):
@@ -1020,7 +1020,7 @@ def read_seen(aws, regions, account, instances, now):
 
 # ---------------------------------------------------------------- workloads
 
-def workloads(iam, instances, pod_roles, entries, seen):
+def workloads(iam, instances, pod_roles, entries, seen, account):
     """Every app seen, its role, and whether it can be reached. Pods behind a service are not known."""
     def row(app, kind, role, exposed):
         return {"app": clean(app), "type": kind, "role": clean(role) if role else "", "exposed": exposed,
@@ -1047,6 +1047,12 @@ def workloads(iam, instances, pod_roles, entries, seen):
     with_servers = {role for _, _, role in groups}
     rows += [row(p["app"], "EKS nodes", p["role"], "No running server seen")
              for p in pod_roles if p["how"] == "EKS node role" and p["role"] not in with_servers]
+    nodes = dashboard.server_roles([dict(i, role=by_profile.get(i["profile"], "")) for i in instances], pod_roles)
+    for name, r in sorted(roles.items()):
+        takers = {} if r["service_linked"] else dashboard.node_takers(trusted_by(r), name, nodes, account)
+        rows += [row(f"pods on {cluster}'s servers", "Any pod on these servers", name,
+                     "A condition may limit it" if limited else "Not known")
+                 for cluster, limited in sorted(takers.items())]
     accounts = {(r["app"], r["role"]): r for r in rows if r["type"] == "Service account (IRSA)"}
     for use in seen["service_accounts"]:
         found = accounts.get((use["app"], use["role"]))
@@ -1176,13 +1182,18 @@ def kubernetes_lines(found):
                 f"{code(p['cluster'])}, role {code(p['role'])} ({p['how']}): {p['harm']}")
 
     lines += capped(found["paths"], path_line,
-        "None was found in what was read.")
+        "Some ways pods get roles were not understood, so a path may be missing. See Not joined."
+        if found["not_understood"] else "None was found in what was read.")
     lines += ["", "### Pods that can use their server's (node's) role", ""]
     lines += capped(found["node_role_pods"], lambda p: (
         f"- {p['pods']} pod(s) of {code(p['app'])} in {code(p['cluster'])}: role {code(p['role'])}, "
         f"{p['why']}{': ' + p['harm'] if p['harm'] else ''}"), "None was seen in what was read.")
     gaps = [f"- {code(u['app'])} in {code(u['cluster'])} names the role {code(u['role'])}, but {u['why']}."
             for u in found["unconfirmed"][:20]]
+    gaps += [f"- {plain}" for plain in found["not_understood"]]
+    if found["empty"]:
+        gaps.append(f"- Public load balancers with no pods behind them, so you can check and remove them: "
+                    f"{names(found['empty'])}.")
     if found["unmatched"]:
         gaps.append(f"- Load balancers that could not be followed to any pod in what was read: "
                     f"{names(found['unmatched'])}.")
@@ -1610,9 +1621,15 @@ def render(data):
     elif data["roles"]:
         lines += ["A role is a set of permissions that apps borrow. Full control roles are first, then roles "
                   "of apps open to the internet.", ""]
+        nodes = dashboard.server_roles(data["instances"], data["pod_roles"])
         for r in data["roles"][:30]:
+            takers = sorted(dashboard.node_takers(r["trusted_by"], r["role"], nodes, data["account"]))
             where = (f"internet-facing: {names(r['public_instances'], 3)}" if r["internet_facing"]
-                     else "used by a server or pod" if r["used_by_app"] else "no server or pod seen using it")
+                     else "used by a server or pod" if r["used_by_app"]
+                     else "" if takers else "no server or pod seen using it")
+            if takers:
+                where = "; ".join(filter(None, [where, f"{dashboard.on_servers(takers)}, for example if the "
+                                                       "cluster runs kube2iam"]))
             lines.append(f"- {code(r['role'])} ({where})")
             lines += [f"  - {text}" for text in [*r["risks"].values(), *r["limited"].values()]]
             if r["apps"]:
@@ -1755,7 +1772,7 @@ def scan(aws, who, regions, iam, bucket, kubeconfig=None):
         item.pop("dns", None)
         item.pop("private_dns", None)
     data["seen"] = read_seen(aws, regions, who["Account"], instances, now)
-    data["workloads"] = workloads(iam, instances, pod_roles, entries, data["seen"])
+    data["workloads"] = workloads(iam, instances, pod_roles, entries, data["seen"], who["Account"])
     if kubeconfig:
         add_joined(data["workloads"], data["kubernetes"], iam)
     data["admin_users"], data["limited_admin_users"] = admin_people(iam)

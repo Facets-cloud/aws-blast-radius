@@ -46,7 +46,7 @@ description: Read-only check of one AWS account for blast radius risks. It looks
    aws eks update-kubeconfig --name CLUSTER --region REGION --profile NAME --kubeconfig blast-radius-kubeconfig
    ```
 
-   Then add `--kubeconfig blast-radius-kubeconfig` to the preflight and the scan command. The script then asks `kubectl auth can-i` what the file allows, and runs `kubectl get` for services, ingresses, pods and service accounts in all namespaces, and nothing else: no secrets or config maps. Environment values are not saved. If you summarise the result, call the paths "likely": open does not mean breakable. Without this option, say that the report does not know which pods sit behind a service.
+   Then add `--kubeconfig blast-radius-kubeconfig` to the preflight and the scan command. The script then asks `kubectl auth can-i` what the file allows, and runs `kubectl get` for services, ingresses, pods and service accounts in all namespaces, and nothing else: no secrets or config maps. Environment values are not saved. It also follows the roles that kube2iam or kiam give to pods (the `iam.amazonaws.com/role` annotation). If the report says something was not understood, never say there is no likely path. If you summarise the result, call the paths "likely": open does not mean breakable. Without this option, say that the report does not know which pods sit behind a service.
 
 5. After every run, open the dashboard for the user. Always do this, without being asked:
 

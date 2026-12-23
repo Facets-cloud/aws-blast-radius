@@ -5,6 +5,7 @@ import pytest
 
 from test_dashboard import browser, dom
 from test_scan import ACCOUNT, made_up_role, run, section, variant
+import dashboard
 import kube
 
 SERVER = "https://ABC.gr7.us-east-1.eks.amazonaws.com"
@@ -213,6 +214,95 @@ def test_dashboard_shows_the_likely_paths(tmp_path):
     reach = shown[shown.index('id="panel-reach"'):shown.index('id="panel-activity"')]
     assert reach.count('class="path-row"') == len(r.json["kubernetes"]["paths"]) == 3
     assert reach.count('class="node-row"') == 2
-    exposed = next(a for a in __import__("dashboard").page_data(r.json, "guide")["actions"] if a["id"] == "exposed")
+    exposed = next(a for a in dashboard.page_data(r.json, "guide")["actions"] if a["id"] == "exposed")
     said = " ".join(exposed["more"])
     assert "Likely path to harm for 3 apps" in said and "AWS does not show" not in said
+
+
+# ---------------------------------------------------------------- kube2iam: roles named by a pod annotation
+
+
+def node_trusting_role(name, actions, trusted="node-role"):
+    role = made_up_role(name, actions)
+    role["AssumeRolePolicyDocument"] = {"Statement": [{
+        "Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"AWS": role_arn(trusted)}}]}
+    return role
+
+
+def kube2iam_account(tmp_path):
+    data = json.loads(account(tmp_path).read_text())
+    data["iam get-account-authorization-details Role"]["RoleDetailList"] += [
+        node_trusting_role("app-role", ["iam:*"]), node_trusting_role("other-role", ["iam:*"], "someone")]
+    # An older server, tagged only the Kubernetes way.
+    for server in data["ec2 describe-instances us-east-1"]["Reservations"][0]["Instances"]:
+        server["Tags"] = [{"Key": "kubernetes.io/cluster/shop", "Value": "owned"}]
+    path = tmp_path / "kube2iam.json"
+    path.write_text(json.dumps(data))
+    return path
+
+
+def annotated(namespace, app, role="", node_="ip-10-0-0-2.ec2.internal"):
+    made = pod(namespace, app, app, node_)
+    if role:
+        made["metadata"]["annotations"] = {"iam.amazonaws.com/role": role}
+    return made
+
+
+def kube2iam(args=("--iptables=true", "--auto-discover-default-role=true")):
+    made = pod("default", "kube2iam", "kube2iam", hostNetwork=True)
+    made["spec"]["containers"] = [{"image": "jtblin/kube2iam:0.11", "args": list(args),
+                                   "env": [{"name": "TOKEN", "value": "FAKESECRET-env"}]}]
+    return made
+
+
+def kube2iam_cluster(tmp_path, pods):
+    return cluster(tmp_path, **{
+        "shop pods": {"items": pods},
+        "shop services": {"items": [service("proxy", "edge", {"app": "proxy"}, ALB),
+                                    service("run", "jobs", {"app": "run"}, ELB)]},
+        "shop ingresses": {"items": []}, "shop serviceaccounts": {"items": []}})
+
+
+def test_kube2iam_roles_are_followed_and_the_hop_limit_is_not_trusted(tmp_path):
+    config = kube2iam_cluster(tmp_path, [kube2iam(), annotated("edge", "proxy", "app-role"),
+                                         annotated("jobs", "run")])
+    r = run(tmp_path, kube2iam_account(tmp_path), "--kubeconfig", str(config))
+    assert r.returncode == 0, r.stderr
+    paths = {(p["app"], p["role"]): p["how"] for p in r.json["kubernetes"]["paths"]}
+    assert paths["edge/proxy", "app-role"] == "kube2iam"
+    # No annotation: the server's role, although its hop limit is 1.
+    assert "kube2iam" in paths["jobs/run", "node-role"]
+    assert "FAKESECRET" not in r.md + json.dumps(r.json)
+
+
+def test_what_was_not_understood_never_reads_as_no_likely_path(tmp_path):
+    for name, pods in (("untrusted", [kube2iam(("--iptables=true",)), annotated("edge", "proxy", "other-role")]),
+                       ("no tool", [annotated("edge", "proxy", "app-role")])):
+        (tmp_path / name).mkdir()
+        config = kube2iam_cluster(tmp_path / name, pods)
+        r = run(tmp_path / name, kube2iam_account(tmp_path / name), "--kubeconfig", str(config))
+        assert r.returncode == 0, r.stderr
+        found = r.json["kubernetes"]
+        assert found["paths"] == [] and found["not_understood"], name
+        assert "None was found" not in section(r.md, "Inside Kubernetes")
+        for service_ in r.json["public_services"]:
+            service_["kind"] = "Kubernetes service"  # as AWS tags show it on a real cluster
+        exposed = next(a for a in dashboard.page_data(r.json, "guide")["actions"] if a["id"] == "exposed")
+        said = " ".join(exposed["more"])
+        assert "No likely path" not in said and "may be missing" in said and "check and remove" in said
+        # The second balancer's service has no pods: it can be removed.
+        assert found["empty"] == ["a1b2"] and "remove" in section(r.md, "Inside Kubernetes")
+
+
+def test_without_kubeconfig_a_role_trusting_the_servers_is_not_shown_as_unused(tmp_path):
+    r = run(tmp_path, kube2iam_account(tmp_path))
+    assert r.returncode == 0, r.stderr
+    page = dashboard.page_data(r.json, "guide")
+    actions = {a["id"]: a for a in page["actions"]}
+    assert actions["nodes"]["rows"] == ["app-role"] and "kube2iam" in actions["nodes"]["why"]
+    assert "app-role" in actions["full"]["rows"]
+    assert next(x for x in page["roles"] if x["name"] == "app-role")["node"] == ["shop"]
+    taken = {w["role"] for w in r.json["workloads"] if w["app"] == "pods on shop's servers"}
+    assert taken == {"app-role"}
+    line = next(x for x in r.md.splitlines() if x.startswith("- `app-role`"))
+    assert "pods on shop's servers can take it" in line and "kube2iam" in line

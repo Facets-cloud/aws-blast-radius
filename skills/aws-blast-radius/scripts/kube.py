@@ -22,6 +22,8 @@ CHANGES = (("create", "pods", "create pods"), ("create", "pods/exec", "run comma
            ("create", "clusterrolebindings", "give out cluster rights"))
 CAN_I = {(verb, resource) for verb, resource, _ in CHANGES} | {("list", resource) for resource in ALLOWED}
 ROLE_NOTE = "eks.amazonaws.com/role-arn"
+TOOL_NOTE = "iam.amazonaws.com/role"  # kube2iam and kiam read the role a pod names here
+TOOLS = ("kube2iam", "kiam")
 
 
 class NotAllowed(Exception):
@@ -146,8 +148,21 @@ def keep(resource, item):
             return None
         kept = {"namespace": kept["namespace"], "labels": meta.get("labels") or {},
                 "account": spec.get("serviceAccountName") or "default", "node": spec.get("nodeName", ""),
-                "host_network": bool(spec.get("hostNetwork"))}
+                "host_network": bool(spec.get("hostNetwork")),
+                "named_role": (meta.get("annotations") or {}).get(TOOL_NOTE, ""), **role_tool(spec)}
     return kept
+
+
+def role_tool(spec):
+    """If this pod is kube2iam or kiam: which, and the two settings that matter. Its other flags are dropped."""
+    for c in spec.get("containers") or []:
+        name = next((t for t in TOOLS if t in c.get("image", "")), "")
+        if name:
+            flags = dict(a.partition("=")[::2] for a in (c.get("command") or []) + (c.get("args") or []))
+            auto = flags.get("--auto-discover-default-role") in ("", "true")
+            return {"tool": name, "default_role": flags.get("--default-role", ""), "node_default": auto,
+                    "intercepts": flags.get("--iptables") in ("", "true")}
+    return {}
 
 
 def read(path, context_list, eks, miss):
@@ -215,6 +230,27 @@ def node_way(pod, server):
     return f"hop limit {server['hops']}" if (server["hops"] or 1) >= 2 else ""
 
 
+def lets_take(role, node, iam):
+    """Do the role's trust rules let this server role take it? True, "limited" (a condition) or False."""
+    limited = False
+    for s in role["trust"]:
+        if s.get("Effect") != "Allow" or not names_action(s, "sts:AssumeRole"):
+            continue
+        principal = s.get("Principal")
+        trusted = ["*"] if principal == "*" else as_list((principal or {}).get("AWS"))
+        arn = iam["roles"][node]["arn"]
+        account = arn.split(":")[4]
+        named = arn in trusted or "*" in trusted
+        # The whole account is trusted: the server role also needs the right to take roles.
+        whole = bool({account, f"arn:aws:iam::{account}:root"} & set(trusted)) and any(
+            n.get("Effect") == "Allow" and names_action(n, "sts:AssumeRole") for n in iam["roles"][node]["statements"])
+        if named or whole:
+            if "Condition" not in s:
+                return True
+            limited = "limited"
+    return limited
+
+
 def account_roles(cluster, iam, account, pod_roles):
     """({(namespace, service account): [(role, how)]}, roles named but not confirmed)."""
     found, unsure = {}, []
@@ -263,30 +299,82 @@ def join(clusters, balancers, instances, pod_roles, iam, account, rows, clean):
     harm = {r["name"]: r for r in rows if dashboard.harmful(r)}
     servers = {i["private_dns"]: i for i in instances if i["private_dns"]}
     by_profile = {p: name for name, r in (iam or {}).get("roles", {}).items() for p in r["instance_profiles"]}
-    behind, node_pods, unsure, matched, unmatched_nodes = {}, {}, [], set(), {}
+    behind, node_pods, unsure, matched, unmatched_nodes, empty = {}, {}, [], set(), {}, set()
+
+    not_understood = []
 
     def words(role):
         return dashboard.harm_words(harm[role]) if role in harm else ""
 
+    def by_tool(pod, tool, node, nodes):
+        """(role given, way to the node's role, why not confirmed) for a pod whose calls the tool answers."""
+        named = pod["named_role"] or tool["default_role"]
+        if not named:
+            if tool["node_default"] and node:
+                return "", (node, f"{tool['tool']} gives it to pods that name no role"), ""
+            return "", None, ""
+        name = named.rsplit("/", 1)[-1]
+        role = (iam or {}).get("roles", {}).get(name)
+        if not role:
+            return "", None, (name, "the role was not found in this account or could not be read")
+        answers = [lets_take(role, n, iam) for n in ([node] if node else nodes) if n in iam["roles"]]
+        if True in answers:
+            return name, None, ""
+        why = ("a condition on its trust rules may stop the server's role taking it" if "limited" in answers
+               else "its trust rules do not let the server's role take it")
+        return "", None, (name, why)
+
     for cluster in clusters:
         roles, not_confirmed = account_roles(cluster, iam, account, pod_roles)
         unsure += not_confirmed
+        tool = next((p for p in cluster["pods"] if p.get("tool")), None)
+        if tool and tool["tool"] == "kube2iam" and not tool["intercepts"]:
+            not_understood.append(f"{cluster['cluster']}: kube2iam does not set up the network rules itself, "
+                                  "so which pods it covers is not known.")
+        nodes = sorted({by_profile.get(i["profile"], i["profile"]) for i in instances
+                        if i["cluster"] == cluster["cluster"] and i["profile"]})
         on_node = []  # one entry per pod: (its way to the node's role) or None
+        given = []    # one entry per pod: the role kube2iam or kiam gives it, or ''
         for pod in cluster["pods"]:
             server = servers.get(pod["node"].lower())
-            way = None
+            way, role_given = None, ""
+            node = by_profile.get(server["profile"], server["profile"]) if server else ""
+            app = f"{pod['namespace']}/{pod['account']}"
             if not server:
                 unmatched_nodes.setdefault(cluster["cluster"], set()).add(pod["node"])
-            else:
-                role = by_profile.get(server["profile"], server["profile"])
-                why = node_way(pod, server) if role else ""
-                if why:
-                    way = (role, why)
-                    key = (cluster["cluster"], f"{pod['namespace']}/{pod['account']}", role, why)
-                    node_pods[key] = node_pods.get(key, 0) + 1
+            # A pod on the host network is not intercepted: it reaches the metadata service directly.
+            if tool and not pod["host_network"]:
+                role_given, way, doubt = by_tool(pod, tool, node, nodes)
+                if doubt:
+                    entry = {"cluster": cluster["cluster"], "app": app, "role": doubt[0], "why": doubt[1]}
+                    if entry not in unsure:
+                        unsure.append(entry)
+                # Without its own network rules, the server's metadata settings still count.
+                if not way and tool["tool"] == "kube2iam" and not tool["intercepts"] and node:
+                    why = node_way(pod, server)
+                    way = (node, why) if why else None
+            elif node:
+                why = node_way(pod, server)
+                way = (node, why) if why else None
+            if not tool and pod["named_role"]:
+                text = (f"{cluster['cluster']}: some pods name a role ({TOOL_NOTE}), but the tool that "
+                        "gives it was not found.")
+                if text not in not_understood:
+                    not_understood.append(text)
+            if way:
+                key = (cluster["cluster"], app, *way)
+                node_pods[key] = node_pods.get(key, 0) + 1
             on_node.append(way)
+            given.append(role_given)
         for balancer in balancers:
-            for (namespace, name), through in reached(cluster, balancer).items():
+            targets = reached(cluster, balancer)
+            selectors = [next((s["selector"] for s in cluster["services"]
+                               if (s["namespace"], s["name"]) == target), {}) for target in targets]
+            if targets and all(selectors) and not set(cluster["not_read"]) & {"services", "ingresses", "pods"} \
+                    and not any(p["namespace"] == namespace and all(p["labels"].get(k) == v for k, v in s.items())
+                                for (namespace, _), s in zip(targets, selectors) for p in cluster["pods"]):
+                empty.add(balancer["name"])
+            for (namespace, name), through in targets.items():
                 selector = next((s["selector"] for s in cluster["services"]
                                  if (s["namespace"], s["name"]) == (namespace, name)), {})
                 for number, pod in enumerate(cluster["pods"]):
@@ -299,7 +387,10 @@ def join(clusters, balancers, instances, pod_roles, iam, account, rows, clean):
                     matched.add(balancer["name"])
                     entry["pods"].add(number)
                     entry["through"] += [t for t in through if t not in entry["through"]]
-                    entry["roles"] = roles.get((namespace, pod["account"]), [])
+                    found = list(roles.get((namespace, pod["account"]), []))
+                    if given[number]:
+                        found.append((given[number], tool["tool"]))
+                    entry["roles"] += [r for r in found if r not in entry["roles"]]
                     if on_node[number] and on_node[number] not in entry["node"]:
                         entry["node"].append(on_node[number])
 
@@ -314,12 +405,22 @@ def join(clusters, balancers, instances, pod_roles, iam, account, rows, clean):
     on_nodes = [{"cluster": clean(c), "app": clean(app), "role": clean(role), "why": why, "pods": n,
                  "harm": words(role)} for (c, app, role, why), n in node_pods.items()]
     on_nodes.sort(key=lambda p: (not p["harm"], p["cluster"], p["app"]))
+    empty -= matched
+    unmatched = [b for b in balancers if b["name"] not in matched | empty]
+    if unsure:
+        not_understood.append("Some roles that apps name could not be confirmed.")
+    if unmatched_nodes:
+        not_understood.append("Some pods run on servers that could not be matched.")
+    if unmatched:
+        not_understood.append("Some public load balancers could not be followed to a pod.")
     return {
         "read": True,
+        "not_understood": [clean(x, 300) for x in not_understood],
+        "empty": [clean(b["service"] or b["name"]) for b in balancers if b["name"] in empty],
         "clusters": [{"cluster": clean(c["cluster"]), "region": c["region"], "pods": len(c["pods"]),
                       "not_read": c["not_read"]} for c in clusters],
         "services": joined, "paths": paths, "node_role_pods": on_nodes,
         "unconfirmed": [{k: clean(v) for k, v in u.items()} for u in unsure],
-        "unmatched": [clean(b["service"] or b["name"]) for b in balancers if b["name"] not in matched],
+        "unmatched": [clean(b["service"] or b["name"]) for b in unmatched],
         "unmatched_nodes": {clean(c): len(n) for c, n in unmatched_nodes.items()},
     }

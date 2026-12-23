@@ -91,7 +91,7 @@ const words = r => [
   ...D.kinds.filter(k => k.key in r.limited).map(k => label[k.key] + " (may be limited)"),
 ].join(", ");
 const usedBy = r => r.internet ? "Exposed server" : r.pod ? "Pod or EKS node"
-  : r.used ? "Server or app" : "No server or pod seen";
+  : r.used ? "Server or app" : r.node.length ? "Any pod on " + r.node.join(", ") : "No server or pod seen";
 
 // Servers in one group often share a name. Say it once, with how many.
 const counted = names => [...names.reduce((found, n) => found.set(n, (found.get(n) || 0) + 1), new Map())]
@@ -125,7 +125,10 @@ function roleDetail(r) {
     r.apps.length ? [el("h3", null, "Apps using it"), list(r.apps)] : null,
     r.servers.length ? [el("h3", null, "Open servers using it"),
       r.exposure ? el("p", null, r.exposure + ".") : null, list(counted(r.servers))] : null,
-    r.used || r.apps.length ? null : soft("No server or pod seen using it. That does not mean it is unused."),
+    r.node.length ? soft("Pods on " + r.node.join(", ") + "'s servers can take it, for example if the cluster "
+      + "runs kube2iam.") : null,
+    r.used || r.apps.length || r.node.length ? null
+      : soft("No server or pod seen using it. That does not mean it is unused."),
     r.notes.length ? [el("h3", null, "Notes"), list(r.notes)] : null);
 }
 
@@ -294,7 +297,9 @@ const appTable = (rows, mark) => {
 const pathTable = mark => table({
   rows: () => D.kubernetes.paths,
   search: p => [p.balancer, p.app, p.cluster, p.role, p.how, p.harm, ...p.through].join(" "),
-  empty: "No likely path to a harmful role was found in what was read.",
+  empty: D.kubernetes.not_understood?.length
+    ? "Some ways pods get roles were not understood, so a path may be missing."
+    : "No likely path to a harmful role was found in what was read.",
   rowClass: () => mark,
   detail: p => el("div", null, el("h3", null, "How it is reached"), list(p.through), roleBehind(p.role)),
   widths: [20, 22, 8, 22, 14, 14],
@@ -397,7 +402,7 @@ const whoViews = () => [
 // ------------------------------------------------------------- what is reachable
 
 function reachViews() {
-  const apps = D.workloads.filter(w => w.type.startsWith("Service account"));
+  const apps = D.workloads.filter(w => w.type.startsWith("Service account") || w.type === "Any pod on these servers");
   const idle = D.workloads.filter(w => w.exposed === "No running server seen");
   const kept = D.workloads.some(w => w.role_last_used) || D.roles.some(r => r.last_used);
   return [
@@ -406,6 +411,8 @@ function reachViews() {
         ? "Pods behind these are under Likely paths. Firewall rules, Lambda and ECS were not checked."
         : "AWS does not show which pods (running apps) sit behind a service. Scan with --kubeconfig to see them. "
           + "Firewall rules, Lambda and ECS were not checked."),
+      D.kubernetes.empty?.length ? soft("No pods are behind these public load balancers, so you can check and "
+        + "remove them: " + D.kubernetes.empty.join(", ") + ".") : null,
       openTable(openRows(), "open-row"))],
     D.kubernetes.read ? ["paths", "Likely paths", () => el("div", null,
       soft("From a public load balancer to pods, their service account and a harmful role. Open does not mean breakable."),
