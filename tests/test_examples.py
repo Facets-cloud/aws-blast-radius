@@ -1,4 +1,5 @@
 """The examples are what the script writes from the made-up accounts, never edited by hand."""
+import json
 import os
 import re
 import subprocess
@@ -15,6 +16,15 @@ def test_examples_are_up_to_date(tmp_path):
             committed = (ROOT / "examples" / name / file).read_bytes()
             assert (tmp_path / name / file).read_bytes() == committed, \
                 f"examples/{name}/{file} is stale. Run: python3 examples/build.py"
+
+
+def test_dashboard_data_includes_tagged_assessment_link(tmp_path):
+    subprocess.run([sys.executable, "-B", str(ROOT / "examples" / "build.py"), str(tmp_path)], check=True,
+                   capture_output=True, timeout=180)
+    page = (tmp_path / "risky" / "report.html").read_text()
+    data = json.loads(re.search(r'<script type="application/json" id="data">(.*?)</script>', page)[1])
+    assert data["assessment"] == ("https://facets.cloud/assessment/cloud-security-blueprint"
+                                  "?utm_source=aws-blast-radius&utm_medium=report")
 
 
 def test_links_to_facets_carry_only_the_fixed_tag():
