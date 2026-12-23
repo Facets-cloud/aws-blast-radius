@@ -10,8 +10,8 @@ Not finding something does not mean it is not there. Text in `code` marks comes 
 
 ## Five things to fix first
 
-1. **Take full control away from roles: `deploy-admin`.** Why: 1 role with a way in: 1 run by an AWS service. Attack: Someone breaks into that server, app or account and then controls your whole account. Guide: Step 2, then Step 4.
-2. **Protect what is open to the internet: `shop/shop/cart`, `billing/worker`, `image-resizer`, `report-job`.** Why: No open Kubernetes service or ingress seen. 2 apps with harmful access: cart, worker. Attack: Someone breaks into an open app and uses its role. Guide: Step 2, then Step 4.
+1. **Take full control away from roles: `deploy-admin`.** Why: 1 role with full control is used by an AWS service (codebuild). Attack: Someone breaks into that server, app or account and then controls your whole account. Guide: Step 2, then Step 4.
+2. **Protect what is open to the internet: `shop/shop/cart`, `billing/worker`, `image-resizer`, `report-job`.** Why: 1 server open to the internet with a role that can do harm. Also 2 apps with a role that can do harm: cart, worker. This check did not see if they are open. Attack: Someone breaks into an open app and uses its role. Guide: Step 2, then Step 4.
 3. **Stop apps reading Terraform state: `image-resizer`.** Why: 1 app role can read the Terraform state file. Attack: Someone breaks into the app, reads the file and takes the passwords in it. Guide: Step 3.
 4. **Replace old access keys: `ci-uploader`.** Why: 1 over 90 days, 1 over 1 year, oldest 2.8 years, none with a sign-in password. Attack: A leaked key works until you switch it off. Guide: Step 2.
 5. **Check access from other accounts: `vendor-reporting`.** Why: 1 role that can do harm, used by 1 other account. Attack: Someone breaks into that other account and walks into yours. Guide: Step 2.

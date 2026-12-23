@@ -171,6 +171,41 @@ def test_only_the_listed_reads_are_made_and_never_with_the_default_kubeconfig(tm
     assert r.returncode == 2 and "separate" in r.stderr and not r.calls
 
 
+def preflight(tmp_path, config):
+    return run(tmp_path, account(tmp_path), "--kubeconfig", str(config), "--preflight", confirm=False)
+
+
+def test_start_screen_names_the_cluster_what_is_read_and_warns_if_it_can_change_things(tmp_path):
+    config = cluster(tmp_path, **{"shop can-i create pods/exec": True, "shop can-i delete deployments": True})
+    r = preflight(tmp_path, config)
+    assert r.returncode == 0, r.stderr
+    said = r.stdout
+    assert "shop (us-east-1)" in said and "services, ingresses, pods, service accounts" in said
+    assert "Not read: secrets" in said and "Nothing is changed" in said
+    assert "can do more than read" in said and "run commands in pods" in said and "delete deployments" in said
+    assert "elsewhere" in said
+    # Only the context of this account's cluster is asked, only questions, and nothing is listed or scanned.
+    asked = [c for c in calls(config) if "view" not in c]
+    assert asked and all("can-i" in c and "--context=shop" in c for c in asked)
+    assert {c[1] for c in r.calls} == {"get-caller-identity", "describe-regions", "list-clusters", "describe-cluster"}
+    # A kubeconfig that can only read gets no warning.
+    assert "can do more than read" not in preflight(tmp_path, cluster(tmp_path)).stdout
+
+
+def test_start_screen_shows_refused_or_unreachable_access(tmp_path):
+    r = preflight(tmp_path, cluster(tmp_path, **{"shop can-i list pods": False}))
+    assert "REFUSED" in r.stdout and "pods" in r.stdout.split("REFUSED")[1].splitlines()[0]
+    r = preflight(tmp_path, cluster(tmp_path, **{
+        "shop down": "Unable to connect to the server: dial tcp 10.0.0.9:443: i/o timeout FAKESECRET"}))
+    assert r.returncode == 0 and "NOT REACHED" in r.stdout and "may be private" in r.stdout
+    assert "FAKESECRET" not in r.stdout + r.stderr
+
+
+def test_only_listed_questions_are_asked(tmp_path):
+    with pytest.raises(kube.NotAllowed):
+        kube.can_i("unused", "unused", "delete", "nodes")
+
+
 @browser
 def test_dashboard_shows_the_likely_paths(tmp_path):
     r = scan(tmp_path, cluster(tmp_path))

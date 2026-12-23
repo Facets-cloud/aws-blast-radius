@@ -120,7 +120,7 @@ def test_an_action_needs_a_way_in_and_states_the_attack(tmp_path):
     data = made_up_report(tmp_path)
     full = next(r for r in data["roles"] if "admin" in r["risks"])
     full.update(used_by_app=False, internet_facing=False,
-                trusted_by=[{"who": "arn:aws:iam::111122223333:root", "conditions": []}])
+                trusted_by=[{"who": "arn:aws:iam::111122223333:user/sam", "conditions": []}])
     for role in data["roles"]:
         if role["internet_facing"]:
             role["risks"] = {"any_resource": "x"}
@@ -160,10 +160,60 @@ def test_break_in_is_quiet_only_when_every_key_is_off(tmp_path, keys, state):
     data = made_up_report(tmp_path)
     for activity in data["activity"]:
         activity["keys"] = keys
+        activity["events"] = [e for e in activity["events"] if e["event"] == "InvokeModel"]
+    data["events"] = [e for e in data["events"] if e["event"] == "InvokeModel"]
     # A sign on a server role has no key to switch off, so it always stays red.
     assert dashboard.page_data(data, "guide")["breakin"]["state"] == "red"
     data["signs"] = [s for s in data["signs"] if s["who"]]
     assert dashboard.page_data(data, "guide")["breakin"]["state"] == state
+
+
+def test_break_in_stays_loud_if_anything_was_made_even_with_keys_off(tmp_path):
+    data = made_up_report(tmp_path)
+    data["signs"] = [s for s in data["signs"] if s["who"]]
+    for activity in data["activity"]:
+        activity["keys"] = {"E001": "inactive, used in these events"}
+        activity["events"] = []
+    made = next(e for e in data["events"] if e["event"] == "CreateRole")  # by someone else, not the flagged user
+    quiet = {**made, "event": "InvokeModel"}
+    for events, flagged, state in (([made], [], "red"), ([quiet], [{**made, "event": "RunInstances"}], "red"),
+                                   ([{**made, "error": "AccessDenied"}], [], "quiet")):
+        data["events"], data["activity"][0]["events"] = events, flagged
+        line = dashboard.page_data(data, "guide")["breakin"]
+        assert line["state"] == state, line["text"]
+    assert "90 days" in line["text"] and "users, keys" in line["text"], "quiet says what was searched"
+    # A log search that did not finish cannot show that nothing was made.
+    data["not_checked"] = [{"what": "cloudtrail lookup-events CreateUser", "region": "us-east-1", "why": "refused"}]
+    assert dashboard.page_data(data, "guide")["breakin"]["state"] == "red"
+
+
+def test_full_control_anyone_inside_could_take_is_suggested_and_says_so(tmp_path):
+    data = made_up_report(tmp_path)
+    full = next(r for r in data["roles"] if "admin" in r["risks"])
+    full.update(used_by_app=False, internet_facing=False)
+
+    def found(who, conditions=()):
+        full["trusted_by"] = [{"who": who, "conditions": list(conditions)}]
+        return {a["id"]: a for a in dashboard.page_data(data, "guide")["actions"]}.get("full")
+
+    action = found("arn:aws:iam::111122223333:root")
+    assert action["rows"] == [full["role"]]
+    assert "sts:AssumeRole" in action["why"] and "stolen key" in action["why"]
+    assert found("111122223333")
+    # A condition (such as MFA), or one named person, is not "anyone".
+    assert not found("arn:aws:iam::111122223333:root", ["needs MFA"])
+    assert not found("arn:aws:iam::111122223333:user/sam")
+
+
+def test_first_screen_reads_plainly_when_one_role_and_no_service(tmp_path):
+    r = run(tmp_path, "risky")
+    actions = {a["id"]: a for a in dashboard.page_data(r.json, "guide")["actions"]}
+    assert actions["full"]["why"] == "1 role with full control is used by an AWS service (codebuild)"
+    # With no open service, the line says what is open, not what is missing.
+    exposed = actions["exposed"]
+    assert exposed["why"] == "1 server open to the internet with a role that can do harm"
+    assert exposed["more"] == ["Also 2 apps with a role that can do harm: cart, worker. "
+                               "This check did not see if they are open."]
 
 
 def test_preflight_shows_account_before_reading_iam(tmp_path):

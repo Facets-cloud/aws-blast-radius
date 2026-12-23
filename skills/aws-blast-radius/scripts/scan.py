@@ -59,7 +59,7 @@ ALLOWED = {
 GUIDE = "https://facets.cloud/blog/reduce-aws-blast-radius"
 ASSESSMENT = "https://facets.cloud/assessment/cloud-security-blueprint"
 OLD_KEY_DAYS = 90
-LOOKBACK_DAYS = 90
+LOOKBACK_DAYS = dashboard.LOOKBACK_DAYS
 SEEN_DAYS = 7  # role use and image pulls are very frequent, so only the last week is read
 EVENT_PAGE = 50    # CloudTrail returns at most 50 events a page
 EVENT_CAP = 500    # per event name and region, and per flagged identity
@@ -73,9 +73,7 @@ LIST_LIMIT = 2000
 FLAGGED_LIMIT = 5
 
 # CloudTrail writes IAM events in us-east-1 only.
-IAM_EVENTS = ["CreateUser", "CreateAccessKey", "CreateLoginProfile", "UpdateLoginProfile",
-              "CreateRole", "UpdateAssumeRolePolicy", "AttachRolePolicy", "PutRolePolicy",
-              "AttachUserPolicy", "PutUserPolicy"]
+IAM_EVENTS = dashboard.IAM_EVENTS
 LOGGING_EVENTS = ["StopLogging", "DeleteTrail", "DeleteDetector"]
 REGION_EVENTS = LOGGING_EVENTS + ["UpdateTrail", "PutEventSelectors", "UpdateDetector",
                                   "InvokeModel", "InvokeModelWithResponseStream",
@@ -1068,9 +1066,8 @@ def workloads(iam, instances, pod_roles, entries, seen):
 
 # ---------------------------------------------------------------- inside Kubernetes (only with --kubeconfig)
 
-def read_kubernetes(aws, kubeconfig, places):
-    """kubeconfig is (path, contexts). Each cluster's API address comes from AWS, to match the contexts."""
-    path, context_list = kubeconfig
+def api_addresses(aws, places):
+    """{API address: cluster} for this account's EKS clusters, to match the kubeconfig contexts."""
     eks = {}
     for region, name in places:
         answer = aws.call("eks", "describe-cluster", region, about=name, name=name)
@@ -1079,6 +1076,59 @@ def read_kubernetes(aws, kubeconfig, places):
             eks[kube.address(found["endpoint"])] = {
                 "cluster": name, "region": region,
                 "issuer": ((found.get("identity") or {}).get("oidc") or {}).get("issuer", "")}
+    return eks
+
+
+def show_kubernetes(aws, kubeconfig, regions):
+    """The start screen for --kubeconfig. Refused or unreachable access shows here, not after the scan."""
+    path, context_list = kubeconfig
+    before = len(aws.not_checked)
+    places = [(region, name) for region in regions
+              for name in (aws.call("eks", "list-clusters", region, limit=LIST_LIMIT) or {}).get("clusters", [])]
+    eks = api_addresses(aws, places)
+    print("Kubernetes (--kubeconfig):\n"
+          "  Will be read: services, ingresses, pods, service accounts, in all namespaces.\n"
+          "  Not read: secrets, config maps and other config files. Nothing is changed.")
+    for item in aws.not_checked[before:]:
+        print(f"  NOT READ: {clean(item['what'])} in {clean(item['region'])}: {item['why']}.")
+    asked = set()
+    for context, server in context_list:
+        cluster = eks.get(kube.address(server))
+        if not cluster:
+            print(f"  Context {clean(context)}: not read, it is not an EKS cluster of this account in these regions.")
+            continue
+        key = (cluster["region"], cluster["cluster"])
+        if key in asked:
+            continue
+        asked.add(key)
+        head = f"  Cluster {clean(cluster['cluster'])} ({cluster['region']}), context {clean(context)}:"
+        refused, allowed, unknown, reason = kube.access(path, context)
+        if reason:
+            label = "REFUSED" if reason.startswith("access refused") else "NOT REACHED"
+            print(f"{head} {label}: {reason.removeprefix('access refused: ')}. It will not be read.")
+            continue
+        if refused:
+            print(f"{head} REFUSED: may not list {', '.join(refused)}. These will not be read.")
+        else:
+            print(f"{head} may list all four.")
+        if allowed:
+            print(f"    Warning: this kubeconfig can do more than read: {', '.join(allowed)}. This script only\n"
+                  "    reads, but a view-only kubeconfig is safer.")
+        elif unknown:
+            print("    Note: could not tell whether this kubeconfig can change things.")
+        else:
+            print(f"    Asked about {len(kube.CHANGES)} kinds of change, none allowed. Other rights were not checked.")
+    for region, name in places:
+        if (region, name) not in asked:
+            print(f"  Cluster {clean(name)} ({region}): not read, no context for it in the kubeconfig.")
+    if not places:
+        print("  No EKS clusters found in these regions.")
+
+
+def read_kubernetes(aws, kubeconfig, places):
+    """kubeconfig is (path, contexts)."""
+    path, context_list = kubeconfig
+    eks = api_addresses(aws, places)
     print("Reading Kubernetes services, ingresses, pods and service accounts...", file=sys.stderr)
     return kube.read(path, context_list, eks, aws.miss)
 
@@ -1734,7 +1784,7 @@ def main(argv=None):
     parser.add_argument("--out", default="blast-radius-report", help="folder for report.html, report.md and report.json")
     parser.add_argument("--kubeconfig", help="a separate kubeconfig file; also read services, ingresses, pods and "
                         "service accounts of this account's EKS clusters in it")
-    parser.add_argument("--preflight", action="store_true", help="only show account, identity and regions")
+    parser.add_argument("--preflight", action="store_true", help="only show the start screen, scan nothing")
     parser.add_argument("--confirm-account", help="account ID you have checked, to scan without a prompt")
     args = parser.parse_args(argv)
     wanted = [r.strip() for r in (args.regions or "").split(",") if r.strip()]
@@ -1750,12 +1800,13 @@ def main(argv=None):
             parser.error("--kubeconfig takes a separate file, not ~/.kube/config, so only the clusters you mean are read")
         if not os.path.isfile(args.kubeconfig):
             parser.error(f"no such kubeconfig file: {args.kubeconfig}")
-        if not args.preflight:
-            kubeconfig = (args.kubeconfig, kube.contexts(args.kubeconfig))
+        kubeconfig = (args.kubeconfig, kube.contexts(args.kubeconfig))
 
     aws = Aws(args.profile)
     who, regions = preflight(aws, wanted)
     show_preflight(who, regions)
+    if kubeconfig:
+        show_kubernetes(aws, kubeconfig, regions)
     if args.preflight:
         return 0
     confirmed = args.confirm_account

@@ -141,6 +141,12 @@ def change_rows(events):
 
 # Rights that let someone who gets a role do real harm.
 HARM = {"admin", "secrets", "secret_named", "files", "passrole", "wildcard", "backups", "except"}
+LOOKBACK_DAYS = 90
+# What the activity log is searched for that makes or changes who can get in.
+IAM_EVENTS = ["CreateUser", "CreateAccessKey", "CreateLoginProfile", "UpdateLoginProfile",
+              "CreateRole", "UpdateAssumeRolePolicy", "AttachRolePolicy", "PutRolePolicy",
+              "AttachUserPolicy", "PutUserPolicy", "CreatePolicy", "CreatePolicyVersion",
+              "SetDefaultPolicyVersion", "AddUserToGroup", "AttachGroupPolicy", "PutGroupPolicy"]
 AI_CALLS = {"InvokeModel", "InvokeModelWithResponseStream", "Converse", "ConverseStream"}
 
 
@@ -185,26 +191,49 @@ def logging_action(data):
         ["Ask who stopped it.", "Turn it on: aws cloudtrail start-logging --name TRAIL"])
 
 
-def full_action(roles):
+def anyone_inside(role, account):
+    """The trust rules let the whole account take this role, with no condition."""
+    return any(t["who"] in (account, f"arn:aws:iam::{account}:root") and not t["conditions"]
+               for t in role["trusted_by"])
+
+
+def full_action(roles, account):
     every = [r for r in roles if has(r, "admin")]
-    found = [r for r in every if way_in(r)]
+    seen = [r for r in every if way_in(r)]
+    inside = [r for r in every if not way_in(r) and anyone_inside(r, account)]
+    found = seen + inside
     if not found:
         return None
     found.sort(key=lambda r: "admin" not in r["can"])
-    ways = [(sum(r["used"] for r in found), "used by a server or pod"),
-            (sum(has(r, "outside") for r in found), "open to other accounts"),
-            (sum(has(r, "web") for r in found), "open to web sign-in"),
-            (sum(by_service(r) for r in found), "run by an AWS service")]
-    why = f"{count_of(len(found), 'role')} with a way in: " + ", ".join(f"{n} {words}" for n, words in ways if n)
+    parts = []
+    if seen:
+        ways = [(sum(r["used"] for r in seen), "used by a server or pod"),
+                (sum(has(r, "outside") for r in seen), "open to other accounts"),
+                (sum(has(r, "web") for r in seen), "open to web sign-in"),
+                (sum(by_service(r) for r in seen), "used by an AWS service")]
+        if len(seen) == 1:
+            services = sorted({t["who"].split(".")[0] for t in seen[0]["trusted_by"]
+                               if t["who"].endswith(".amazonaws.com") and t["who"] != "ec2.amazonaws.com"})
+            words = [w + (f" ({', '.join(services)})" if w.endswith("AWS service") else "") for n, w in ways if n]
+            parts.append(f"1 role with full control is {' and '.join(words)}")
+        else:
+            parts.append(f"{len(seen)} roles with full control can be reached: "
+                         + ", ".join(f"{n} {words}" for n, words in ways if n))
+    if inside:
+        kind = "more role" if seen else "role"
+        parts.append(f"{count_of(len(inside), kind)} with full control that anyone in this account "
+                     "with the sts:AssumeRole right (take on a role) could take, including with a stolen key")
     maybe = sum("admin" not in r["can"] for r in found)
     if maybe:
-        why += f". {maybe} of them may be limited"
+        parts.append(f"{maybe} of them may be limited")
     rest = len(every) - len(found)
     if rest:
-        why += f". {rest} more have no way in seen (Lambda and ECS were not checked)"
+        parts.append(f"{rest} more have no way in seen (Lambda and ECS were not checked)")
+    attack = "Someone breaks into that server, app or account and then controls your whole account."
+    if inside:
+        attack += " Or a stolen key takes one of these roles."
     return action(
-        "full", "Take full control away from roles", why,
-        "Someone breaks into that server, app or account and then controls your whole account.",
+        "full", "Take full control away from roles", ". ".join(parts), attack,
         [r["name"] for r in found], "roles",
         ["Start with roles on servers open to the internet. Do one role at a time.",
          "See what a role has used: aws iam generate-service-last-accessed-details --arn ROLE_ARN, "
@@ -283,17 +312,24 @@ def exposed_action(data, roles):
 
     # Three short lines. Ports, roles and last use are in the list behind "See them".
     open_count = len(services)
-    why = (count_of(open_count, "open service or ingress", "open services and ingresses") if services
-           else "No open Kubernetes service or ingress seen")
+    public = sum(bool(i.get("public")) for i in servers)
+    if services:
+        why = count_of(open_count, "open service or ingress", "open services and ingresses")
+    elif public:
+        why = f"{count_of(public, 'server')} open to the internet with a role that can do harm"
+    else:
+        why = f"{count_of(len({p['app'] for p in paths}), 'app')} behind a public load balancer can do harm"
     named = list(dict.fromkeys(workloads[n]["app"] for n in apps))
     more = []
-    if named:
-        short = list(dict.fromkeys(name.rsplit("/", 1)[-1] for name in named))
+    short = list(dict.fromkeys(name.rsplit("/", 1)[-1] for name in named))
+    if named and services:
         more.append(f"{count_of(len(named), 'app')} with harmful access: {few(short, len(named), 2)}.")
-    elif servers:
-        more.append(f"{count_of(len(servers), 'server')} with a harmful role, "
-                    f"{sum(bool(i.get('public')) for i in servers)} of them open.")
-    else:
+    elif named:
+        more.append(f"Also {count_of(len(named), 'app')} with a role that can do harm: {few(short, len(named), 2)}. "
+                    f"This check did not see if {'it is' if len(named) == 1 else 'they are'} open.")
+    elif services and servers:
+        more.append(f"{count_of(len(servers), 'server')} with a harmful role, {public} of them open.")
+    elif services:
         more.append("No app with harmful access seen.")
     if paths:
         more.append(f"Likely path to harm for {count_of(len({p['app'] for p in paths}), 'app')}. "
@@ -454,7 +490,7 @@ def shared_action(roles):
 def actions(data, roles):
     found = [
         logging_action(data),
-        full_action(roles),
+        full_action(roles, data["account"]),
         people_action(data),
         web_action(roles),
         exposed_action(data, roles),
@@ -484,8 +520,38 @@ def key_states(data):
     return found
 
 
+def made_events(data):
+    """What was made or changed: identity changes by anyone, and anything a flagged identity created."""
+    found = [e for e in data.get("events", []) if e["event"] in IAM_EVENTS]
+    found += [e for a in data.get("activity", []) for e in a["events"]
+              if e["event"] in IAM_EVENTS or e["event"].startswith("Create") or e["event"] == "RunInstances"]
+    return list({(e["time"], e["event"], e["who"], str(e["target"])): e for e in found if not e["error"]}.values())
+
+
+MADE_WORDS = {"CreateUser": "new user", "CreateAccessKey": "new access key", "CreateRole": "new role",
+              "CreateLoginProfile": "new sign-in password", "UpdateLoginProfile": "changed sign-in password",
+              "RunInstances": "server start"}
+
+
+def made_words(made):
+    """'1 new user, 2 permission changes'. Each event is on the Activity tab."""
+    counts = {}
+    for e in made:
+        other = "permission change" if e["event"] in IAM_EVENTS else "other new item"
+        words = MADE_WORDS.get(e["event"], other)
+        counts[words] = counts.get(words, 0) + 1
+    return ", ".join(count_of(n, words) for words, n in counts.items())
+
+
+def search_cut_short(data):
+    searches = {f"cloudtrail lookup-events {name}" for name in [*IAM_EVENTS, "for a flagged identity"]}
+    return any(m["what"] in searches or m["what"].endswith("more flagged identities")
+               for m in data.get("not_checked", []))
+
+
 def breakin(data, age):
-    """One line about signs of a break-in. Quiet only when every key behind every sign is off."""
+    """One line about signs of a break-in. Quiet only when every key behind every sign is off, nothing
+    new was seen and the search for it finished."""
     signs = data.get("signs", [])
     if not signs:
         return {"state": "none", "text": "No sign of a break-in was seen. One can happen without a sign.", "how": []}
@@ -497,11 +563,22 @@ def breakin(data, age):
            "--status Inactive. Then block that user or role.",
            "Keep the evidence. Do not delete anything yet.",
            "Close the way in, remove what was added, and change passwords and keys."]
-    if all(s == "off" for s in behind):
+    off = all(s == "off" for s in behind)
+    made, cut = made_events(data), search_cut_short(data)
+    if off and not made and not cut:
         return {"state": "quiet", "how": how,
-                "text": f"Break-in: {head}. The keys are off or deleted. Confirm who did it."}
-    why = "A key behind them is still active." if "active" in behind else "It is not known if access was stopped."
-    return {"state": "red", "how": how, "text": f"Possible break-in: {head}. {why}"}
+                "text": f"Break-in: {head}. The keys are off or deleted. Searched {LOOKBACK_DAYS} days of the "
+                        "activity log (CloudTrail) for new or changed users, keys, sign-in passwords, roles and "
+                        "policies, and what the flagged identities created around then: none seen. "
+                        "Confirm who did it."}
+    why = ["A key behind them is still active." if "active" in behind
+           else "The keys are off or deleted." if off else "It is not known if access was stopped."]
+    if made:
+        ordered = sorted(made, key=lambda e: e["time"])
+        why.append(f"The activity log also shows {made_words(ordered)}. Check that your team did each one.")
+    if cut:
+        why.append("The log search did not finish, so something new may be missing.")
+    return {"state": "red", "how": how, "text": f"Possible break-in: {head}. {' '.join(why)}"}
 
 
 def page_data(data, guide):

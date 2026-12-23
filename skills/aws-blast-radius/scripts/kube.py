@@ -15,6 +15,12 @@ from rights import as_list, names_action
 
 # Only `kubectl get` of these. No secrets or config maps.
 ALLOWED = ("services", "ingresses", "pods", "serviceaccounts")
+# And `kubectl auth can-i`, which only asks, for these changes: (verb, resource, in words).
+CHANGES = (("create", "pods", "create pods"), ("create", "pods/exec", "run commands in pods"),
+           ("delete", "pods", "delete pods"), ("patch", "deployments", "change deployments"),
+           ("delete", "deployments", "delete deployments"),
+           ("create", "clusterrolebindings", "give out cluster rights"))
+CAN_I = {(verb, resource) for verb, resource, _ in CHANGES} | {("list", resource) for resource in ALLOWED}
 ROLE_NOTE = "eks.amazonaws.com/role-arn"
 
 
@@ -33,13 +39,20 @@ def plain_reason(error_text, exit_code):
     return f"kubectl stopped with exit code {exit_code} and did not say why"
 
 
-def run_kubectl(argv):
+def start_kubectl(argv):
+    """The only place kubectl is started. None if it timed out."""
     try:
-        done = subprocess.run(["kubectl", *argv], env=dict(os.environ, AWS_PAGER=""), capture_output=True,
+        return subprocess.run(["kubectl", *argv], env=dict(os.environ, AWS_PAGER=""), capture_output=True,
                               text=True, timeout=600)
     except FileNotFoundError:
         raise SystemExit("kubectl is not installed. It is needed for --kubeconfig.")
     except subprocess.TimeoutExpired:
+        return None
+
+
+def run_kubectl(argv):
+    done = start_kubectl(argv)
+    if done is None:
         return None, "timed out"
     if done.returncode != 0:
         return None, plain_reason(done.stderr, done.returncode)
@@ -69,6 +82,39 @@ def get(path, context, resource):
     answer, reason = run_kubectl([f"--kubeconfig={path}", f"--context={context}", "get", resource,
                                   "--all-namespaces", "--output=json", "--request-timeout=60s"])
     return (None, reason) if answer is None else (answer.get("items") or [], "")
+
+
+def can_i(path, context, verb, resource):
+    """One allowed question, in all namespaces. Returns (True or False, "") or (None, plain reason)."""
+    if (verb, resource) not in CAN_I:
+        raise NotAllowed(f"kubectl auth can-i {verb} {resource} is not on the list")
+    name, _, part = resource.partition("/")
+    done = start_kubectl([f"--kubeconfig={path}", f"--context={context}", "auth", "can-i", verb, name,
+                          "--all-namespaces", "--request-timeout=20s",
+                          *([f"--subresource={part}"] if part else [])])
+    if done is None:
+        return None, "timed out"
+    said = done.stdout.strip()
+    if said.startswith(("yes", "no")):  # "no" also exits with 1
+        return said.startswith("yes"), ""
+    return None, plain_reason(done.stderr, done.returncode)
+
+
+def access(path, context):
+    """What this context may do: (lists refused, changes allowed, changes not known, why not reached)."""
+    refused, allowed, unknown = [], [], 0
+    for resource in ALLOWED:
+        yes, reason = can_i(path, context, "list", resource)
+        if yes is None:
+            return [], [], 0, reason
+        if not yes:
+            refused.append(resource)
+    for verb, resource, words in CHANGES:
+        yes, _ = can_i(path, context, verb, resource)
+        unknown += yes is None
+        if yes:
+            allowed.append(words)
+    return refused, allowed, unknown, ""
 
 
 def hosts(item):

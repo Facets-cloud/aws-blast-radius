@@ -36,13 +36,13 @@ aws eks update-kubeconfig --name CLUSTER --region REGION --profile NAME --kubeco
 python3 skills/aws-blast-radius/scripts/scan.py --profile NAME --kubeconfig ./scan-kubeconfig
 ```
 
-It needs `kubectl`, and an identity the cluster lets list these four things. The only reads are `kubectl get` of `services`, `ingresses`, `pods` and `serviceaccounts`, in all namespaces. It never reads secrets or config maps. The answers can contain environment values and annotations; the script keeps only names, pod labels, service selectors, load balancer addresses, node names, the host network setting and the role named on a service account, and saves no environment values. It only reads a cluster whose API address matches an EKS cluster of the scanned account. It grants no access and changes nothing.
+It needs `kubectl`, and an identity the cluster lets list these four things. Before the scan, the start screen shows each cluster, whether access works, and a warning if the kubeconfig can also change things (asked with `kubectl auth can-i`). The only reads are `kubectl get` of `services`, `ingresses`, `pods` and `serviceaccounts`, in all namespaces. It never reads secrets or config maps. The answers can contain environment values and annotations; the script keeps only names, pod labels, service selectors, load balancer addresses, node names, the host network setting and the role named on a service account, and saves no environment values. It only reads a cluster whose API address matches an EKS cluster of the scanned account. It grants no access and changes nothing.
 
 Joins are exact: a load balancer is matched by the address Kubernetes reports on a service or ingress, a server by the pod's node name. Nothing is matched by look-alike names.
 
 It checks one account. At the top it says if no EC2 servers or EKS clusters were found, and names the other accounts in your AWS organisation that were not checked, if your identity may list them.
 
-The report says "this may be a break-in" at the top for a high severity GuardDuty finding, for logging or GuardDuty being turned off, or for one identity being refused AI model calls in three or more regions. Each can have an innocent reason, and a break-in can happen without any of them. The dashboard shows this in red, or as one quiet line when every access key behind the signs is inactive or deleted.
+The report says "this may be a break-in" at the top for a high severity GuardDuty finding, for logging or GuardDuty being turned off, or for one identity being refused AI model calls in three or more regions. Each can have an innocent reason, and a break-in can happen without any of them. The dashboard shows this in red. It shows one quiet line only when every access key behind the signs is inactive or deleted, and nothing new was seen: no new or changed users, keys, sign-in passwords, roles or policies in 90 days of CloudTrail, and nothing created by the identities behind the signs around that time. On a busy account, your own team's changes will often keep it red.
 
 For each identity behind such a sign, it also lists what else that identity did around the same time (what worked, then what was refused) and whether its access keys are still active.
 
@@ -71,7 +71,7 @@ cd aws-blast-radius
 python3 skills/aws-blast-radius/scripts/scan.py --profile NAME --state-bucket BUCKET
 ```
 
-It shows the account ID, identity and regions, then asks you to type the account ID before it scans. Leave out `--state-bucket` if you do not have one.
+It shows the account ID, identity and regions (and with `--kubeconfig`, the clusters), then asks you to type the account ID before it scans. Leave out `--state-bucket` if you do not have one.
 
 ## Run it with Claude Code or Codex
 

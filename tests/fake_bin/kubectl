@@ -2,6 +2,8 @@
 """Stand-in for kubectl. The "kubeconfig" it is given is a made-up JSON file. Never talks to a cluster.
 
 Keys of that file: "contexts" ({context: API address}) and "context resource" (the answer).
+For `auth can-i`: "context can-i verb resource" (true or false; only list and get are allowed if not
+given) and "context down" (the error every question gets).
 Each call adds one line to <kubeconfig>.log.
 """
 import json
@@ -20,6 +22,16 @@ if words == ["config", "view"]:
     print(json.dumps({"contexts": [{"name": n, "context": {"cluster": n}} for n in contexts],
                       "clusters": [{"name": n, "cluster": {"server": s}} for n, s in contexts.items()]}))
     sys.exit(0)
+if words[:2] == ["auth", "can-i"]:
+    if f"{opts['--context']} down" in data:
+        sys.stderr.write(data[f"{opts['--context']} down"] + "\n")
+        sys.exit(1)
+    verb, resource = words[2:4]
+    if "--subresource" in opts:
+        resource += "/" + opts["--subresource"]
+    yes = data.get(f"{opts['--context']} can-i {verb} {resource}", verb in ("get", "list") and resource != "secrets")
+    print("yes" if yes else "no")
+    sys.exit(0 if yes else 1)
 answer = data.get(f"{opts['--context']} {words[1]}", {"items": []})
 if "__error__" in answer:
     sys.stderr.write(answer["__error__"] + "\n")

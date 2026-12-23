@@ -30,8 +30,8 @@ Actions in the activity log (CloudTrail) from 2026-12-19 to 2026-12-21.
 1. **Check for a stolen key or break-in: `image-resizer`.** Why: 1 sign(s), last on 2026-12-20. Guide: If you find something.
 2. **Check who turned off logging or threat alarms (GuardDuty): `ci-uploader`.** Why: attackers do this to hide. Your own team may too. Last on 2026-12-20. Guide: If you find something.
 3. **Turn the activity log back on: `org-trail`.** Why: 1 log (CloudTrail) not recording. Attack: An attacker turns the log off so you cannot see what they did. Guide: Step 1.
-4. **Take full control away from roles: `deploy-admin`.** Why: 1 role with a way in: 1 run by an AWS service. Attack: Someone breaks into that server, app or account and then controls your whole account. Guide: Step 2, then Step 4.
-5. **Protect what is open to the internet: `shop/shop/cart`, `billing/worker`, `image-resizer`, `report-job`.** Why: No open Kubernetes service or ingress seen. 2 apps with harmful access: cart, worker. Attack: Someone breaks into an open app and uses its role. Guide: Step 2, then Step 4.
+4. **Take full control away from roles: `deploy-admin`.** Why: 1 role with full control is used by an AWS service (codebuild). Attack: Someone breaks into that server, app or account and then controls your whole account. Guide: Step 2, then Step 4.
+5. **Protect what is open to the internet: `shop/shop/cart`, `billing/worker`, `image-resizer`, `report-job`.** Why: 1 server open to the internet with a role that can do harm. Also 2 apps with a role that can do harm: cart, worker. This check did not see if they are open. Attack: Someone breaks into an open app and uses its role. Guide: Step 2, then Step 4.
 
 ## Signs of a break-in
 

@@ -19,13 +19,15 @@ description: Read-only check of one AWS account for blast radius risks. It looks
 ## Steps
 
 1. Ask which AWS CLI profile to use (or use the one they named) and, if they use Terraform, the name of the state bucket.
-2. Run the preflight. It shows the account, the identity and the regions, and scans nothing:
+2. If the user wants to look inside Kubernetes too, get the kubeconfig file first (see "Optional" under step 4). Then run the preflight, the start screen. It shows the account, the identity and the regions, and scans nothing:
 
    ```bash
    python3 <skill folder>/scripts/scan.py --preflight --profile NAME
    ```
 
-3. Show the user the account ID, identity and regions, and any warning. Ask them to confirm, then stop and wait. Do not confirm for them.
+   With `--kubeconfig FILE` it also shows each cluster by name, what will and will not be read, whether access is refused or the cluster cannot be reached, and a warning if the kubeconfig can do more than read. For that it lists the EKS clusters and asks the cluster with `kubectl auth can-i`.
+
+3. Show the user the whole start screen: account ID, identity, regions, the Kubernetes lines and every warning. Ask them to say yes, then stop and wait. Do not confirm for them. If access was refused or a cluster was not reached, say so now and ask if they want to fix it first.
 4. After they say yes:
 
    ```bash
@@ -44,7 +46,7 @@ description: Read-only check of one AWS account for blast radius risks. It looks
    aws eks update-kubeconfig --name CLUSTER --region REGION --profile NAME --kubeconfig blast-radius-kubeconfig
    ```
 
-   Then add `--kubeconfig blast-radius-kubeconfig` to the scan command. The script then also runs `kubectl get` for services, ingresses, pods and service accounts in all namespaces, and nothing else: no secrets or config maps. Environment values are not saved. If you summarise the result, call the paths "likely": open does not mean breakable. Without this option, say that the report does not know which pods sit behind a service.
+   Then add `--kubeconfig blast-radius-kubeconfig` to the preflight and the scan command. The script then asks `kubectl auth can-i` what the file allows, and runs `kubectl get` for services, ingresses, pods and service accounts in all namespaces, and nothing else: no secrets or config maps. Environment values are not saved. If you summarise the result, call the paths "likely": open does not mean breakable. Without this option, say that the report does not know which pods sit behind a service.
 
 5. After every run, open the dashboard for the user. Always do this, without being asked:
 

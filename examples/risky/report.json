@@ -500,7 +500,7 @@
   "top": [
     {
       "title": "Take full control away from roles: `deploy-admin`",
-      "why": "1 role with a way in: 1 run by an AWS service. Attack: Someone breaks into that server, app or account and then controls your whole account.",
+      "why": "1 role with full control is used by an AWS service (codebuild). Attack: Someone breaks into that server, app or account and then controls your whole account.",
       "step": "Step 2, then Step 4",
       "count": 1,
       "tab": "full",
@@ -508,7 +508,7 @@
     },
     {
       "title": "Protect what is open to the internet: `shop/shop/cart`, `billing/worker`, `image-resizer`, `report-job`",
-      "why": "No open Kubernetes service or ingress seen. 2 apps with harmful access: cart, worker. Attack: Someone breaks into an open app and uses its role.",
+      "why": "1 server open to the internet with a role that can do harm. Also 2 apps with a role that can do harm: cart, worker. This check did not see if they are open. Attack: Someone breaks into an open app and uses its role.",
       "step": "Step 2, then Step 4",
       "count": 4,
       "tab": "exposed",
