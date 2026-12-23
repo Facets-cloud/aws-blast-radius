@@ -99,7 +99,13 @@ codex plugin marketplace add Facets-cloud/facets-marketplace
 codex plugin add aws-blast-radius@facets
 ```
 
-Then ask: "Check my AWS account for blast radius risks."
+Then ask in your own words. Three examples:
+
+- "Check my AWS account for blast radius risks. Use the profile `staging-readonly`."
+- "Has someone broken into this AWS account? Check the last 90 days, only in us-east-1."
+- "Which roles can read our Terraform state bucket `example-state`, and what should we fix first?"
+
+Each one runs the same check. The AI tool shows you the account ID and waits for your yes before it scans.
 
 ## Use a read-only role
 
@@ -136,6 +142,14 @@ python3 -m pytest
 ```
 
 The tests use a fake AWS CLI and made-up data. They never call AWS.
+
+## Help
+
+Ask a question or report a problem in [GitHub issues](https://github.com/Facets-cloud/aws-blast-radius/issues). Do not paste anything from a real account.
+
+- **"Unable to locate credentials" or an expired session:** sign in again with the AWS CLI, then run the check again.
+- **Many "not checked" lines:** the role is missing some read permissions. Use [`iam-policy.json`](skills/aws-blast-radius/references/iam-policy.json).
+- **It takes long:** limit the regions, for example `--regions us-east-1,eu-west-1`.
 
 ## Security
 
